@@ -133,7 +133,7 @@ Di desktop, klik **"Pengaturan"** di kiri bawah (di seluler buka **"Saya → Pen
 
 1. Saat Anda ingin IP landing dari broadband rumah / IP residensial statis diakses lewat jalur transit cepat tanpa menyalakan proxy global sistem di perangkat ini, centang **"Proxy jalur depan global (relay dua tingkat, tanpa perlu menyalakan proxy sistem perangkat)"** di bagian atas **"Proxy Pool Router"**.
 2. Pilih satu pool transit (atau node tertentu di dalam pool) atau isi langsung alamat node depan (mis. `http://127.0.0.1:7890` / `socks5://...`), centang **"Lewati TUN sistem, hubungkan langsung ke node"** bila perlu, lalu klik **"Simpan Jalur Depan"**.
-3. Buka **"Pengaturan Akun"** untuk akun terkait, centang **"Lewat relay jalur depan global (proxy rantai dua tingkat: jalur depan → IP landing)"**; 叠号 akan otomatis membangun terowongan berantai secara lokal untuk menyelesaikan akses dua lapis "jalur depan → IP landing".
+3. Buka **"Pengaturan Akun"** untuk akun terkait, centang **"Lewat relay jalur depan global (proxy rantai dua tingkat: jalur depan → IP landing)"**; Muse Talk akan otomatis membangun terowongan berantai secara lokal untuk menyelesaikan akses dua lapis "jalur depan → IP landing".
 
 <p align="center">
   <img src="docs/screenshots/desktop-v05-proxy-pool.png" alt="Pengaturan proxy pool router & relay dua tingkat jalur depan global (privasi langganan & node sudah disamarkan)" width="84%" />
@@ -178,7 +178,7 @@ Di desktop, klik **"Pengaturan"** di kiri bawah (di seluler buka **"Saya → Pen
    <p align="center">
      <img src="docs/screenshots/clash-verge-groups.jpg" alt="Pilih node berbeda untuk setiap grup strategi akun di Clash Verge" width="76%" />
    </p>
-3. **Ikat port di 叠号 dan uji**: buka **"Pengaturan Akun"** untuk akun terkait di 叠号, isi alamat proxy lokal yang sesuai di **"Proxy Mandiri (HTTP / SOCKS5)"** (mis. `http://127.0.0.1:17891` s.d. `http://127.0.0.1:17895`), klik **"Uji Kecepatan & Cek IP"** untuk memverifikasi IP keluar; Anda juga dapat mengombinasikannya dengan **"Zona Waktu Kustom"** di bawah.
+3. **Ikat port di Muse Talk dan uji**: buka **"Pengaturan Akun"** untuk akun terkait di Muse Talk, isi alamat proxy lokal yang sesuai di **"Proxy Mandiri (HTTP / SOCKS5)"** (mis. `http://127.0.0.1:17891` s.d. `http://127.0.0.1:17895`), klik **"Uji Kecepatan & Cek IP"** untuk memverifikasi IP keluar; Anda juga dapat mengombinasikannya dengan **"Zona Waktu Kustom"** di bawah.
 
 > **Catatan tambahan per platform**: Android belum mendukung konfigurasi proxy mandiri tingkat bawah per akun karena keterbatasan sistem; di macOS / iOS, Shadowrocket tidak dapat membagi lalu lintas berdasarkan port — gunakan proxy pool "node langganan" bawaan atau klien sejenis Clash yang mendukung banyak inbound `listeners`.
 
@@ -278,19 +278,19 @@ Buka [GitHub Releases](https://github.com/sam666-byte/multi-agent-account-manage
 
 ### Catatan Instalasi macOS
 
-1. **Seret ke folder Aplikasi**: setelah membuka `account-manager-macos-universal.dmg`, pastikan menyeret `叠号.app` ke folder `/Applications` (Aplikasi) sebelum menjalankannya. Jangan menjalankannya langsung dari image DMG yang ter-mount; jika tidak, aplikasi tidak dapat menimpa dirinya sendiri dan pembaruan otomatis di dalam aplikasi akan beralih ke membuka folder hasil ekstrak dan meminta penggantian manual.
-2. **Pesan "“叠号” rusak, tidak dapat dibuka" atau "Tidak dapat memverifikasi developer"**:
+1. **Seret ke folder Aplikasi**: setelah membuka `account-manager-macos-universal.dmg`, pastikan menyeret `Muse Talk.app` ke folder `/Applications` (Aplikasi) sebelum menjalankannya. Jangan menjalankannya langsung dari image DMG yang ter-mount; jika tidak, aplikasi tidak dapat menimpa dirinya sendiri dan pembaruan otomatis di dalam aplikasi akan beralih ke membuka folder hasil ekstrak dan meminta penggantian manual.
+2. **Pesan "“Muse Talk” rusak, tidak dapat dibuka" atau "Tidak dapat memverifikasi developer"**:
    - Karena aplikasi tidak ditandatangani dengan sertifikat developer berbayar Apple dan tidak melalui Notarization, Gatekeeper macOS menambahkan atribut karantina `com.apple.quarantine` pada aplikasi yang diunduh lewat browser, sehingga memicu pesan pemblokiran "rusak".
    - **Solusi 1 (disarankan, hapus atribut karantina lewat Terminal)**:
 
      ```bash
-     xattr -rd com.apple.quarantine /Applications/叠号.app
+     xattr -rd com.apple.quarantine /Applications/Muse\ Talk.app
      ```
 
      Jika muncul pesan izin tidak cukup, gunakan:
 
      ```bash
-     sudo xattr -rd com.apple.quarantine /Applications/叠号.app
+     sudo xattr -rd com.apple.quarantine /Applications/Muse\ Talk.app
      ```
 
    - **Solusi 2 (izinkan lewat Pengaturan Sistem)**: klik "Batal" sekali, lalu buka "Pengaturan Sistem → Privasi & Keamanan", temukan pesan pemblokiran di bagian bawah halaman dan klik "Tetap Buka".
@@ -360,5 +360,5 @@ cd relay-worker && npx wrangler deploy
 ## Referensi & Ucapan Terima Kasih
 
 - [qybaihe/botark](https://github.com/qybaihe/botark): mengacu pada ide workbench koneksi langsung protokol native-nya, untuk menyempurnakan Muse (Noise + Protobuf), kirim-terima sesi native Hark, serta kemampuan pengembalian protokol rich media.
-- [Resinat/Resin](https://github.com/Resinat/Resin): mengacu pada desain perutean sticky (Sticky Session) gateway proxy pool dan pemisahan sesi `{account}`-nya, untuk membangun proxy pool router bawaan 叠号 beserta mekanisme pengalihan otomatis saat gagal.
+- [Resinat/Resin](https://github.com/Resinat/Resin): mengacu pada desain perutean sticky (Sticky Session) gateway proxy pool dan pemisahan sesi `{account}`-nya, untuk membangun proxy pool router bawaan Muse Talk beserta mekanisme pengalihan otomatis saat gagal.
 - Proyek ini telah bergabung dan berterima kasih kepada komunitas open-source [LINUX DO](https://linux.do/), dirilis di bawah lisensi [Apache-2.0](LICENSE).
