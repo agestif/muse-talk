@@ -104,7 +104,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.85"
+          # Parent 6 Des 23:04 WIB: 1.85 TERLALU RENDAH, run 1 gagal cargo check
+          # (tauri-plugin 2.7.3, tauri-runtime 2.12.3, tray-icon 0.25.1 butuh
+          # rustc 1.90; time 0.3.55 butuh 1.88.0; uuid 1.29.3 butuh 1.89.0).
+          toolchain: "1.90"
       - name: cargo check
         run: cargo check --manifest-path src-tauri/Cargo.toml
       - name: cargo test
