@@ -129,7 +129,12 @@ jobs:
           cargo audit
       - name: cargo deny check (gerbang, DITAMBAH saat adaptasi)
         run: |
-          cargo install cargo-deny --locked
+          # Parent 7 Des 01:41 WIB: cargo-deny terbaru (0.22.3) butuh rustc >= 1.95,
+          # sedangkan toolchain workflow ini dipin di 1.90 (lihat langkah rust-toolchain
+          # di atas). cargo sendiri menyarankan 0.21.0 (mendukung rustc 1.89.0).
+          # Pin ke 0.21.0 supaya instalasi jalan di 1.90; naikkan versi ini
+          # bersamaan dengan toolchain bila toolchain dinaikkan di masa depan.
+          cargo install cargo-deny --version 0.21.0 --locked
           cargo deny check --manifest-path src-tauri/Cargo.toml
 
   frontend-build:
