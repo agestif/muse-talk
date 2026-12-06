@@ -4,9 +4,13 @@
 // Pola yang diikuti: src-tauri/plugins/account-session/src/lib.rs
 // (MobileSessionBridge + run_mobile_plugin_async, camelCase JSON).
 //
-// Plugin ini HANYA dipakai di Android (#[cfg(target_os = "android")]).
-// Di desktop/iOS, app_lock.rs memakai jalur fallback sendiri, jadi file ini
-// tidak dikompilasi di sana.
+// Bagian Android (bridge + fungsi plugin) di-gate
+// #[cfg(target_os = "android")]. Tapi `init` di bawah TIDAK di-gate dan
+// main crate memanggilnya di semua platform (lib.rs:1946), jadi file ini
+// DIKOMPILASI juga di desktop/iOS (Linux CI): di sana `init` mengembalikan
+// plugin kosong dan app_lock.rs memakai jalur fallback sendiri. Jangan beri
+// `#[cfg(...)]` pada import yang dipakai `init` (Runtime, TauriPlugin,
+// Builder); itu pernah membuat cargo check gagal di Linux (run 29).
 //
 // Registrasi plugin (lihat kotlin/plugin-build-files.md):
 //   api.register_android_plugin("com.agestif.musetalk.applock", "AppLockPlugin")
@@ -16,11 +20,15 @@
 
 #[cfg(target_os = "android")]
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "android")]
+// `init` di bawah TIDAK di-gate, jadi `Runtime`, `TauriPlugin`, dan
+// `Builder` harus tersedia di semua platform. `AppHandle`, `Manager`, dan
+// `PluginHandle` hanya dipakai kode yang di-gate Android, jadi tetap di-gate.
 use tauri::{
-    plugin::{Builder, PluginHandle, TauriPlugin},
-    AppHandle, Manager, Runtime,
+    plugin::{Builder, TauriPlugin},
+    Runtime,
 };
+#[cfg(target_os = "android")]
+use tauri::{plugin::PluginHandle, AppHandle, Manager};
 
 #[cfg(target_os = "android")]
 pub struct AppLockBridge<R: Runtime>(pub PluginHandle<R>);
