@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.ldjx.accountmanager.session"
+    namespace = "com.agestif.musetalk.session"
     compileSdk = 36
 
     defaultConfig {
