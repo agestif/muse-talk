@@ -7,7 +7,6 @@ use crate::providers::{
 };
 #[cfg(desktop)]
 use crate::providers::is_verified_callback_origin;
-#[cfg(desktop)]
 use crate::site_adapters::SiteAdapterConfig;
 use crate::site_adapters::{self, SiteAdaptersSnapshot};
 use crate::storage::GroupChatMessage;
@@ -50,7 +49,7 @@ const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 52.0;
 const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
 #[cfg(desktop)]
 const MAX_WARM_DESKTOP_VIEWS: usize = 10;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
 #[cfg(desktop)]
 const GROUP_IDLE_RECLAIM_MS: u64 = 10 * 60 * 1000;
@@ -4568,10 +4567,10 @@ struct InnerState {
   prewarm_failed: HashSet<AccountKey>,
   #[cfg(desktop)]
   cookie_checked_at: HashMap<AccountKey, u64>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   in_flight_group_members: HashMap<AccountKey, usize>,
   group_context_synced: HashMap<(String, AccountKey), (u64, u64)>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   group_member_locks: HashMap<AccountKey, Arc<tokio::sync::Mutex<()>>>,
   #[cfg_attr(not(desktop), allow(dead_code))]
   group_channel_last_account: HashMap<(String, ProviderId), AccountKey>,
@@ -4997,7 +4996,7 @@ pub struct SessionManager {
   download_counter: AtomicU64,
   #[cfg(desktop)]
   recent_downloads: std::sync::Mutex<HashMap<u64, PathBuf>>,
-  #[cfg(desktop)]
+  #[cfg(any(desktop, target_os = "android"))]
   group_worker_semaphore: Arc<tokio::sync::Semaphore>,
   #[cfg(any(desktop, target_os = "android"))]
   cue_login_state: std::sync::Mutex<PendingCueLoginState>,
@@ -5049,7 +5048,7 @@ impl SessionManager {
       download_counter: AtomicU64::new(1),
       #[cfg(desktop)]
       recent_downloads: std::sync::Mutex::new(HashMap::new()),
-      #[cfg(desktop)]
+      #[cfg(any(desktop, target_os = "android"))]
       group_worker_semaphore: Arc::new(tokio::sync::Semaphore::new(GROUP_MAX_CONCURRENT_WORKERS)),
       #[cfg(any(desktop, target_os = "android"))]
       cue_login_state: std::sync::Mutex::new(PendingCueLoginState::default()),
@@ -5071,10 +5070,10 @@ impl SessionManager {
         prewarm_failed: HashSet::new(),
         #[cfg(desktop)]
         cookie_checked_at: HashMap::new(),
-        #[cfg(desktop)]
+        #[cfg(any(desktop, target_os = "android"))]
         in_flight_group_members: HashMap::new(),
         group_context_synced: HashMap::new(),
-        #[cfg(desktop)]
+        #[cfg(any(desktop, target_os = "android"))]
         group_member_locks: HashMap::new(),
         group_channel_last_account: HashMap::new(),
         account_last_assigned_ms: HashMap::new(),
