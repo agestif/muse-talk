@@ -712,7 +712,6 @@ export const english = {
   "偏好与系统": "Preferences and system",
   "外观主题": "Appearance",
   "AI 交流群": "AI community",
-  "AI 交流群": "AI community",
   "正在下载：{0}": "Downloading: {0}",
   "下载完成：{0}": "Download complete: {0}",
   "下载失败：{0}{1}": "Download failed: {0}{1}",

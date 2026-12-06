@@ -695,7 +695,6 @@ export const indonesian = {
   "偏好与系统": "Preferensi dan sistem",
   "外观主题": "Tampilan",
   "AI 交流群": "Komunitas AI",
-  "AI 交流群": "Komunitas AI",
   "正在下载：{0}": "Mengunduh: {0}",
   "下载完成：{0}": "Unduhan selesai: {0}",
   "下载失败：{0}{1}": "Unduhan gagal: {0}{1}",
