@@ -9,7 +9,7 @@
   <img src="public/community-wechat-qr.jpg" alt="叠号微信交流群二维码" width="220" />
 </p>
 
-> 问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法｜QQ 群号 **`1134249277`** · 微信扫码入群 · [Telegram 交流群](https://t.me/+MvesIGdQFGxiODk9)
+> 问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法｜TODO-D3: tautan komunitas diisi setelah Adna memutuskan.
 
 基于 Tauri 2 构建的跨平台（macOS / Windows / Android / iOS）AI 助手多账号隔离与快速切换工具，安装后应用名称为 **叠号**。
 
@@ -50,7 +50,7 @@
 - **多端端到端加密同步（四端互通）**：
   - **支持按账号勾选同步/导出** 与独立 **「包含账号代理配置」** 开关（默认关闭，跨设备推荐关闭）。
   - **局域网直传扫码**：自动过滤代理 TUN / 虚拟网卡并识别真实物理局域网 IP，使用 `AES-256-GCM` 端到端加密，3 分钟或最多 3 次拉取后自动关闭；iOS / Android 支持原生相机扫码一键拉取合并。
-  - **可选 Cloudflare 零知识加密中转通道（默认关闭）**：跨网或开启代理不便局域网直连时可手动开启（默认接入 `https://sync.ldjx7.qzz.io`，也可自建 [`relay-worker/`](relay-worker)）；本地生成一次性 256-bit 密钥且仅含于二维码/同步串中，服务端仅暂存密文、3 分钟或拉取后立即销毁。
+  - **可选 Cloudflare 零知识加密中转通道（默认关闭）**：跨网或开启代理不便局域网直连时可手动开启（TODO-D4: 默认中转通道已关闭，直到 Adna 选择同步后端；也可自建 [`relay-worker/`](relay-worker)）；本地生成一次性 256-bit 密钥且仅含于二维码/同步串中，服务端仅暂存密文、3 分钟或拉取后立即销毁。
   - **多后端云端加密无感同步**：支持 **WebDAV**（坚果云/Nextcloud/AList/NAS）、**GitHub 私有 Gist**（留空自动创建）、**自建 Cloudflare Worker 持久化槽位**（`relay-worker/` `/v1/cloud/:slot`）与 **自定义 HTTP 端点**（S3/R2 预签名或自建 `GET/PUT`）；支持 **登录后 3 秒自动秒传**、**切回前台 / 掉线自动拉取恢复**（按单账号登录时间戳防覆盖）以及 **配置二维码（`maam-cloud-cfg://`）跨端一键绑定**。
   - **`.maam` 加密备份文件**：支持导出与导入账号配置、代理、时区、群聊及隔离容器 Cookie 登录态；落盘采用只增不删的增量合并，保留本地已有数据。
 - **同代理防限流保活与检测频控（桌面端）**：
@@ -203,7 +203,7 @@
    - 发送端在桌面端 **「同步」** 或移动端 **「我的 → 多端加密同步」** 点击 **「开启共享」**，自动过滤 TUN/虚拟网卡并生成二维码（3 分钟或最多 3 次拉取后关闭）。
    - iOS / Android 端在同局域网下点击 **「扫码直接同步」** 即可完成拉取、解密与增量合并；桌面端也可直接粘贴 `maam-sync://...` 同步串拉取。
 3. **官网 / Cloudflare 加密中转通道（默认关闭，按需开启）**：
-   - 跨网络或代理限制局域网直连时，可在发送端勾选 **「启用官网 / Cloudflare 加密中转通道」**（内置默认通道 `https://sync.ldjx7.qzz.io`，也支持自建 `relay-worker/`）。
+   - 跨网络或代理限制局域网直连时，可在发送端勾选 **「启用官网 / Cloudflare 加密中转通道」**（TODO-D4: 内置默认通道已关闭，直到 Adna 选择同步后端；也支持自建 `relay-worker/`）。
    - 每次同步本地随机生成一次性 256-bit 密钥做 `AES-256-GCM` 端到端加密，密钥仅含于二维码/同步串 `#` 片段中且绝不上传服务端，3 分钟或拉取上限后自动彻底销毁。
 4. **多后端云端自动同步（WebDAV / GitHub 私有 Gist / 自建 Cloudflare / 自定义 HTTP）**：
    - 切换至 **「云端自动同步」** 标签页选择任意私有存储后端（`WebDAV`、`GitHub Gist` PAT 留空自动建私有 Gist、自建 `Cloudflare Worker` 持久化槽位、或支持 `GET/PUT` 的自定义 HTTP/S3/R2 端点），输入至少 4 位端到端加密口令即可上传或拉取。
@@ -265,7 +265,7 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/ldjx7/multi-agent-account-manager/releases) 下载对应平台安装包：
+前往 [GitHub Releases](https://github.com/agestif/muse-talk/releases) 下载对应平台安装包：
 
 | 平台 | 下载文件 | 架构 / 系统要求 |
 | --- | --- | --- |
@@ -295,7 +295,7 @@
 
    - **解决方法二（系统设置放行）**：先点击一次「取消」，随后打开「系统设置 → 隐私与安全性」，在页面底部找到被拦截提示并点击「仍要打开」。
    - 若直接打开 `.dmg` 也提示异常，可先在终端对 `.dmg` 执行一次 `xattr -d com.apple.quarantine ~/Downloads/account-manager-macos-universal.dmg`。
-3. **数据保留**：账号配置保存在 `~/Library/Application Support/com.ldjx.accountmanager/`，Web 登录态保存在系统 `WKWebsiteDataStore` 中。后续覆盖安装或应用内更新均不会丢失已登录账号。
+3. **数据保留**：账号配置保存在 `~/Library/Application Support/com.agestif.musetalk/`，Web 登录态保存在系统 `WKWebsiteDataStore` 中。后续覆盖安装或应用内更新均不会丢失已登录账号。
 
 ### Windows 安装注意事项
 
@@ -312,7 +312,7 @@
 3. **WebView2 运行时依赖**：
    - 依赖系统内置的 Microsoft Edge WebView2 Runtime。Windows 11 默认已自带；部分精简版或老旧 Windows 10 若首次打开空白或无法启动，请前往 [Microsoft Edge WebView2 官方下载页](https://developer.microsoft.com/microsoft-edge/webview2/) 安装「常青独立安装程序（x64）」。
 4. **安装权限与数据保留**：
-   - 如安装到受系统保护目录需通过 UAC 授权。账号配置与各账号独立 WebView2 数据目录均保存在 `%APPDATA%\com.ldjx.accountmanager\`，覆盖安装或应用内更新均不会清除已有登录状态。
+   - 如安装到受系统保护目录需通过 UAC 授权。账号配置与各账号独立 WebView2 数据目录均保存在 `%APPDATA%\com.agestif.musetalk\`，覆盖安装或应用内更新均不会清除已有登录状态。
 
 ### Android 安装注意事项
 

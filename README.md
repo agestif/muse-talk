@@ -9,7 +9,7 @@
   <img src="public/community-wechat-qr.jpg" alt="Kode QR grup WeChat 叠号" width="220" />
 </p>
 
-> Laporan masalah · Permintaan adaptasi platform AI baru · Diskusi trik multi-akun｜Nomor grup QQ **`1134249277`** · Pindai kode QR untuk gabung grup WeChat · [Grup Telegram](https://t.me/+MvesIGdQFGxiODk9)
+> Laporan masalah · Permintaan adaptasi platform AI baru · Diskusi trik multi-akun｜TODO-D3: tautan komunitas diisi setelah Adna memutuskan.
 
 Aplikasi lintas platform (macOS / Windows / Android / iOS) berbasis Tauri 2 untuk isolasi multi-akun asisten AI dan perpindahan cepat antar akun; setelah diinstal, nama aplikasinya adalah **Muse Talk**.
 
@@ -50,7 +50,7 @@ Aplikasi lintas platform (macOS / Windows / Android / iOS) berbasis Tauri 2 untu
 - **Sinkronisasi terenkripsi ujung-ke-ujung multi-perangkat (empat platform saling terhubung)**:
   - **Mendukung pilihan sinkronisasi/ekspor per akun** dan sakelar terpisah **"Sertakan konfigurasi proxy akun"** (default mati, disarankan tetap mati untuk lintas perangkat).
   - **Transfer langsung LAN via scan kode QR**: otomatis menyaring proxy TUN / kartu jaringan virtual dan mengenali IP LAN fisik asli, memakai enkripsi ujung-ke-ujung `AES-256-GCM`, otomatis tertutup setelah 3 menit atau maks. 3 kali penarikan; iOS / Android mendukung scan kamera native untuk penarikan & penggabungan sekali sentuh.
-  - **Saluran relay terenkripsi zero-knowledge Cloudflare opsional (default mati)**: dapat diaktifkan manual saat lintas jaringan atau saat proxy menyulitkan koneksi LAN langsung (default terhubung ke `https://sync.ldjx7.qzz.io`, atau bangun sendiri [`relay-worker/`](relay-worker)); kunci sekali pakai 256-bit dibuat secara lokal dan hanya ada di dalam kode QR / string sinkronisasi, server hanya menyimpan sementara ciphertext dan langsung menghapusnya setelah 3 menit atau setelah penarikan.
+  - **Saluran relay terenkripsi zero-knowledge Cloudflare opsional (default mati)**: dapat diaktifkan manual saat lintas jaringan atau saat proxy menyulitkan koneksi LAN langsung (default MATI (TODO-RELAY-ADNA); isi URL Worker milik sendiri dulu, atau bangun sendiri [`relay-worker/`](relay-worker)); kunci sekali pakai 256-bit dibuat secara lokal dan hanya ada di dalam kode QR / string sinkronisasi, server hanya menyimpan sementara ciphertext dan langsung menghapusnya setelah 3 menit atau setelah penarikan.
   - **Sinkronisasi cloud terenkripsi otomatis multi-backend**: mendukung **WebDAV** (Jianguoyun/Nextcloud/AList/NAS), **GitHub Gist privat** (kosongkan untuk dibuat otomatis), **slot persisten Cloudflare Worker self-hosted** (`relay-worker/` `/v1/cloud/:slot`), dan **endpoint HTTP kustom** (presigned S3/R2 atau `GET/PUT` self-hosted); mendukung **unggah otomatis 3 detik setelah login**, **penarikan & pemulihan otomatis saat kembali ke foreground / saat terputus** (berdasarkan stempel waktu login per akun agar tidak menimpa), serta **kode QR konfigurasi (`maam-cloud-cfg://`) untuk pengikatan lintas perangkat sekali sentuh**.
   - **File cadangan terenkripsi `.maam`**: mendukung ekspor & impor konfigurasi akun, proxy, zona waktu, grup chat, dan status login Cookie wadah terisolasi; penyimpanan memakai penggabungan inkremental yang hanya menambah (tidak pernah menghapus), sehingga data lokal yang ada tetap terjaga.
 - **Keep-alive & pembatasan frekuensi deteksi anti-rate-limit untuk proxy yang sama (desktop)**:
@@ -61,7 +61,7 @@ Aplikasi lintas platform (macOS / Windows / Android / iOS) berbasis Tauri 2 untu
   - Mendukung proxy HTTP / SOCKS5 mandiri per akun, serta **proxy pool router lintas saluran** (mendukung parsing langganan airport Clash/Base64 dan node `vmess / vless / ss / trojan / hysteria2 / tuic`, filter wilayah, uji kecepatan nyata berdasarkan pintu masuk platform target, **melewati TUN sistem untuk koneksi langsung ke node**, node tetap per akun, template Resin `{account}`, dan peralihan otomatis saat gagal).
   - Baru di desktop: **proxy jalur depan global (relay dua tingkat)**: dapat diaktifkan di proxy pool atau per akun sebagai proxy rantai ganda `jalur depan → IP landing`, sehingga perangkat tidak perlu menyalakan proxy sistem Clash / Shadowrocket untuk mengakses proxy landing lewat node depan.
 - **Pintasan ganti akun, tray & pembaruan**:
-  - Mendukung pintasan ganti akun `⌘1~9` / `Ctrl+1~9` serta `⌘↑`/`⌘↓`/`⌘[`/`⌘]`, pintasan global untuk memunculkan/menyembunyikan, tutup untuk meminimalkan ke tray sistem, tampilan masa berlaku Cookie & salin sekali klik, serta pembaruan dalam aplikasi dengan verifikasi `SHA-256` dari GitHub Releases.
+  - Mendukung pintasan ganti akun `⌘1~9` / `Ctrl+1~9` serta `⌘↑`/`⌘↓`/`⌘[`/`⌘]`, pintasan global untuk memunculkan/menyembunyikan, tutup untuk meminimalkan ke tray sistem, tampilan masa berlaku Cookie & salin sekali klik, serta pembaruan dalam aplikasi yang memverifikasi SHA-256 bila rilis membawa hash. Rilis yang tidak membawa SHA-256 DITOLAK (bukan diinstal tanpa verifikasi).
 
 ---
 
@@ -76,7 +76,7 @@ Di desktop, klik **"Pengaturan"** di kiri bawah (di seluler buka **"Saya → Pen
 | **Bahasa Antarmuka** | `Mandarin Sederhana` / `English` / `Bahasa Indonesia` | Berlaku langsung setelah diganti, antarmuka lengkap dalam tiga bahasa. |
 | **Font & Skala Antarmuka** | `70%–150%` (umum `80/90/100/110/125%`) | Pratinjau ukuran huruf antarmuka utama & halaman web bawaan secara real-time (terhubung tanpa jeda); desktop mendukung `Cmd/Ctrl + +/-/0`, halaman web kanan mendukung `Ctrl + roda mouse` untuk penyesuaian halus, klik "Batal" untuk kembali otomatis. |
 | **Minimalkan ke tray sistem saat jendela utama ditutup** (desktop) | Aktif | Menutup jendela utama tidak mengakhiri proses, ikon tray & pengiriman/penerimaan pesan protokol di latar tetap berjalan; keluar sepenuhnya bisa lewat menu tray. |
-| **Setujui permintaan izin secara otomatis** | Aktif | Otomatis mengizinkan otorisasi baca/tulis yang aman di obrolan tunggal/grup protokol & halaman web keep-alive, memblokir operasi berisiko tinggi seperti hapus, hapus akun, keluar, pembayaran, dan ubah kata sandi. |
+| **Setujui permintaan izin secara otomatis** | Mati (default) | Bila dinyalakan pengguna, otomatis mengizinkan otorisasi baca/tulis yang aman di obrolan tunggal/grup protokol dan halaman web keep-alive, maksimal 6 kali per pesan, tidak pernah untuk izin permanen (allow_always) dan tidak pernah untuk operasi berisiko tinggi seperti hapus, hapus akun, keluar, pembayaran, dan ubah kata sandi. |
 | **Proxy yang sama hanya menjaga akun aktif saat ini** (desktop) | Aktif | Akun seplatform yang belum punya proxy mandiri atau berbagi proxy yang sama hanya mempertahankan jendela yang sedang aktif; ganti akun otomatis melepas jendela lama untuk mencegah pembatasan IP; jika masing-masing sudah punya proxy keluar mandiri, matikan opsi ini untuk mengembalikan pemanasan latar penuh. |
 | **Aktifkan akselerasi koneksi langsung protokol** | Aktif | Mencakup Hark / Muse / Cue / Xiaodou (Dot selalu memakai protokol native); saat abnormal atau dibatasi, otomatis kembali ke WebView kanan. |
 | **Pengingat pesan & bunyi pengingat** | Notifikasi + `Kaca Jernih` (volume `85%`) | Mencakup balasan AI di obrolan langsung & grup chat protokol; mendukung "peringatan hanya saat jendela di latar atau sesi lain aktif", 4 set efek suara bawaan (Kaca Jernih / Gelembung Ceria / Gambang Hangat / Piano Lembut), pengaturan volume, unggah audio kustom (maks. `2MB`), dan "Uji Notifikasi / Uji Dengar". |
@@ -203,7 +203,7 @@ Di desktop, klik **"Pengaturan"** di kiri bawah (di seluler buka **"Saya → Pen
    - Di perangkat pengirim, klik **"Mulai Berbagi"** di **"Sinkronisasi"** (desktop) atau **"Saya → Sinkronisasi Terenkripsi Multi-Perangkat"** (seluler); aplikasi otomatis menyaring kartu jaringan TUN/virtual dan membuat kode QR (tertutup setelah 3 menit atau maks. 3 kali penarikan).
    - Di iOS / Android yang berada di LAN yang sama, klik **"Scan untuk Sinkronisasi Langsung"** untuk menyelesaikan penarikan, dekripsi & penggabungan inkremental; di desktop Anda juga dapat menempel string sinkronisasi `maam-sync://...` secara langsung.
 3. **Saluran relay terenkripsi resmi / Cloudflare (default mati, aktifkan bila perlu)**:
-   - Saat lintas jaringan atau proxy menghalangi koneksi LAN langsung, centang **"Aktifkan saluran relay terenkripsi resmi / Cloudflare"** di perangkat pengirim (saluran bawaan `https://sync.ldjx7.qzz.io`, atau bangun sendiri `relay-worker/`).
+   - Saat lintas jaringan atau proxy menghalangi koneksi LAN langsung, centang **"Aktifkan saluran relay terenkripsi resmi / Cloudflare"** di perangkat pengirim (default MATI (TODO-RELAY-ADNA); isi URL Worker milik sendiri dulu, atau bangun sendiri `relay-worker/`).
    - Setiap sinkronisasi membuat kunci sekali pakai 256-bit secara acak di perangkat lokal untuk enkripsi ujung-ke-ujung `AES-256-GCM`; kunci hanya terdapat di fragmen `#` pada kode QR / string sinkronisasi dan tidak pernah diunggah ke server, lalu dihapus sepenuhnya setelah 3 menit atau setelah batas penarikan.
 4. **Sinkronisasi cloud otomatis multi-backend (WebDAV / GitHub Gist privat / Cloudflare self-hosted / HTTP kustom)**:
    - Beralih ke tab **"Sinkronisasi Cloud Otomatis"** dan pilih backend penyimpanan privat apa pun (`WebDAV`, PAT `GitHub Gist` yang dikosongkan untuk membuat Gist privat otomatis, slot persisten `Cloudflare Worker` self-hosted, atau endpoint HTTP/S3/R2 kustom yang mendukung `GET/PUT`); masukkan kata sandi enkripsi ujung-ke-ujung minimal 4 karakter untuk mengunggah atau menarik.
@@ -265,7 +265,7 @@ Di desktop, klik **"Pengaturan"** di kiri bawah (di seluler buka **"Saya → Pen
 
 ## Unduh & Instalasi
 
-Buka [GitHub Releases](https://github.com/sam666-byte/multi-agent-account-manager-refork-id-vpn/releases) untuk mengunduh paket instalasi sesuai platform:
+Buka [GitHub Releases](https://github.com/agestif/muse-talk/releases) untuk mengunduh paket instalasi sesuai platform:
 
 | Platform | File Unduhan | Arsitektur / Persyaratan Sistem |
 | --- | --- | --- |
@@ -295,7 +295,7 @@ Buka [GitHub Releases](https://github.com/sam666-byte/multi-agent-account-manage
 
    - **Solusi 2 (izinkan lewat Pengaturan Sistem)**: klik "Batal" sekali, lalu buka "Pengaturan Sistem → Privasi & Keamanan", temukan pesan pemblokiran di bagian bawah halaman dan klik "Tetap Buka".
    - Jika membuka `.dmg` langsung juga memunculkan pesan abnormal, jalankan sekali di Terminal untuk file `.dmg` tersebut: `xattr -d com.apple.quarantine ~/Downloads/account-manager-macos-universal.dmg`.
-3. **Data tetap terjaga**: konfigurasi akun tersimpan di `~/Library/Application Support/com.ldjx.accountmanager/`, sedangkan status login web tersimpan di `WKWebsiteDataStore` sistem. Instalasi timpa berikutnya maupun pembaruan dalam aplikasi tidak akan menghilangkan akun yang sudah login.
+3. **Data tetap terjaga**: konfigurasi akun tersimpan di `~/Library/Application Support/com.agestif.musetalk/`, sedangkan status login web tersimpan di `WKWebsiteDataStore` sistem. Instalasi timpa berikutnya maupun pembaruan dalam aplikasi tidak akan menghilangkan akun yang sudah login.
 
 ### Catatan Instalasi Windows
 
@@ -312,7 +312,7 @@ Buka [GitHub Releases](https://github.com/sam666-byte/multi-agent-account-manage
 3. **Dependensi runtime WebView2**:
    - Membutuhkan Microsoft Edge WebView2 Runtime bawaan sistem. Windows 11 sudah menyertakannya secara default; pada sebagian Windows 10 versi ringkas atau lama, jika pertama kali dibuka tampil kosong atau gagal dijalankan, kunjungi [halaman unduhan resmi Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) dan instal "Penginstal mandiri Evergreen (x64)".
 4. **Izin instalasi & data tetap terjaga**:
-   - Menginstal ke direktori yang dilindungi sistem memerlukan otorisasi UAC. Konfigurasi akun dan direktori data WebView2 mandiri tiap akun tersimpan di `%APPDATA%\com.ldjx.accountmanager\`; instalasi timpa maupun pembaruan dalam aplikasi tidak akan menghapus status login yang ada.
+   - Menginstal ke direktori yang dilindungi sistem memerlukan otorisasi UAC. Konfigurasi akun dan direktori data WebView2 mandiri tiap akun tersimpan di `%APPDATA%\com.agestif.musetalk\`; instalasi timpa maupun pembaruan dalam aplikasi tidak akan menghapus status login yang ada.
 
 ### Catatan Instalasi Android
 

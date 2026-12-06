@@ -59,6 +59,7 @@ Arsitektur i18n upstream: key = teks Mandarin (Simplified Chinese), value = terj
 
 ### Yang ditambahkan di fork ini
 1. **Label UI "VPN / Proxy"** (en + id) menggantikan label "Proxies"/"Proxy" di navigasi, agar fungsi proxy/VPN terlihat jelas bagi pengguna Indonesia/English. Ini label saja — tidak mengubah perilaku.
+   > KOREKSI (Fase 0, fix 33): label ini menyesatkan dan sudah dikoreksi. Tidak ada TUN/VPN system-wide di app ini (lihat butir di bawah); label yang benar adalah "Proxy Pool" (en) / "Pool Proxy" (id), dan "Proxy Pool routing" / "Routing Pool Proxy". Jangan kembalikan label "VPN / Proxy".
 2. **Import WireGuard `.conf`** sebagai node pool (`parse_wireguard_conf` di `singbox_sidecar.rs`):
    - Parse format INI `[Interface]` (PrivateKey, Address, MTU) + `[Peer]` (PublicKey, PresharedKey, Endpoint, Reserved).
    - Menghasilkan outbound sing-box `{"type":"wireguard", server, server_port, private_key, peer_public_key, pre_shared_key?, local_address, mtu?, reserved?}` — sing-box 1.11.4 masih menerima outbound `wireguard`, jadi node langsung masuk pipeline pool yang ada (mixed inbound → wireguard outbound) tanpa refactor.
