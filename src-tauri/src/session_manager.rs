@@ -23114,6 +23114,7 @@ impl SessionManager {
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
     hop_depth: u8,
+    fallback_reason_out: &mut Option<String>,
   ) -> Option<Option<String>> {
     let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = {
       let locked = self.inner.lock().await;
@@ -23452,6 +23453,10 @@ impl SessionManager {
             .await;
           return Some(None);
         }
+        // Mobile has no WebView fallback: remember the protocol failure
+        // reason so the mobile branch can show it instead of the generic
+        // "mobile only supports protocol-direct" message.
+        *fallback_reason_out = Some(reason);
         self
           .update_group_message_state(
             app,
@@ -23679,6 +23684,11 @@ impl SessionManager {
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
         {
+          // Holds the protocol failure reason when the protocol turn falls
+          // back to WebView; on mobile there is no WebView fallback, so the
+          // mobile branch below shows this reason instead of the generic
+          // message. Ignored on desktop (the WebView turn runs there).
+          let mut protocol_fallback_reason: Option<String> = None;
           if let Some(proto_res) = self
             .try_protocol_member_turn(
               app,
@@ -23691,6 +23701,7 @@ impl SessionManager {
               fallback_stage_instruction,
               attachment,
               hop_depth,
+              &mut protocol_fallback_reason,
             )
             .await
           {
@@ -23770,6 +23781,16 @@ impl SessionManager {
         #[cfg(not(desktop))]
         {
           let _ = (fallback_stage_instruction, attachment);
+          // No WebView member turn exists on mobile (member sessions live
+          // in the native account-session plugin, not in a Tauri webview),
+          // so a protocol fallback cannot be served here. Show the real
+          // protocol failure reason when we have one; otherwise keep the
+          // generic message (e.g. protocol never attempted because it is
+          // disabled, or no login cookies could be read).
+          let err_msg = protocol_fallback_reason.unwrap_or_else(|| {
+            "移动端仅支持 Hark / Muse 协议直连或 OpenAI API 成员，请确认账号已登录并开启协议直连"
+              .to_string()
+          });
           self
             .update_group_message_state(
               app,
@@ -23777,7 +23798,7 @@ impl SessionManager {
               msg_id,
               GroupReplyStatus::Error,
               None,
-              Some(Some("移动端仅支持 Hark / Muse 协议直连或 OpenAI API 成员，请确认账号已登录并开启协议直连".to_string())),
+              Some(Some(err_msg)),
               true,
             )
             .await;
