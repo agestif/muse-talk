@@ -128,6 +128,11 @@ jobs:
           cargo install cargo-audit --locked
           cargo audit
       - name: cargo deny check (gerbang, DITAMBAH saat adaptasi)
+        # Parent 7 Des 01:56 WIB: cargo-deny 0.21.0 TIDAK menerima --manifest-path
+        # (run 7: "unexpected argument '--manifest-path'", exit 2, deny tidak
+        # pernah jalan). deny membaca manifest dari direktori kerja, jadi
+        # jalankan dari dalam src-tauri seperti langkah cargo audit di atas.
+        working-directory: src-tauri
         run: |
           # Parent 7 Des 01:41 WIB: cargo-deny terbaru (0.22.3) butuh rustc >= 1.95,
           # sedangkan toolchain workflow ini dipin di 1.90 (lihat langkah rust-toolchain
@@ -135,7 +140,7 @@ jobs:
           # Pin ke 0.21.0 supaya instalasi jalan di 1.90; naikkan versi ini
           # bersamaan dengan toolchain bila toolchain dinaikkan di masa depan.
           cargo install cargo-deny --version 0.21.0 --locked
-          cargo deny check --manifest-path src-tauri/Cargo.toml
+          cargo deny check
 
   frontend-build:
     name: npm ci + npm run build + npm audit
