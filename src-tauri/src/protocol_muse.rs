@@ -1494,7 +1494,11 @@ async fn connect_muse_noise(
     Ok(kp) => kp,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 密钥生成失败: {e}")),
   };
-  let mut hs = match builder.local_private_key(&keypair.private).build_initiator() {
+  let builder = match builder.local_private_key(&keypair.private) {
+    Ok(b) => b,
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 初始化失败: {e}")),
+  };
+  let mut hs = match builder.build_initiator() {
     Ok(h) => h,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Noise 初始化失败: {e}")),
   };
