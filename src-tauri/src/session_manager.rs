@@ -25049,6 +25049,13 @@ impl SessionManager {
         }
       };
 
+    // Keep the process alive while the turn runs: a foreground service
+    // (persistent notification) so Android does not kill the app — and
+    // the turn with it — when the user leaves the app mid-turn. An
+    // acquire failure is not fatal: the turn then runs unprotected,
+    // exactly as before the service existed.
+    let _ = crate::platform::mobile::acquire_group_turn_keep_alive(app).await;
+
     let reply = self
       .run_mobile_webview_turn(
         app,
@@ -25076,6 +25083,9 @@ impl SessionManager {
       true,
     )
     .await;
+    // Last turn out stops the keep-alive service (refcounted; a parallel
+    // member turn keeps it running). Safe even if acquire failed.
+    let _ = crate::platform::mobile::release_group_turn_keep_alive(app).await;
     reply
   }
 

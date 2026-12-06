@@ -490,6 +490,48 @@ pub async fn release_group_webview(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(target_os = "android")]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupTurnKeepAliveResponse {
+  active: bool,
+}
+
+/// Mark one group turn in flight and start the foreground keep-alive
+/// service when the first turn begins (see `GroupTurnKeepAliveService.kt`).
+/// Returns whether the service is running afterwards. A failure is NOT
+/// fatal: the caller must run the turn unprotected, exactly as before
+/// the service existed.
+#[cfg(target_os = "android")]
+pub async fn acquire_group_turn_keep_alive(app: &AppHandle) -> Result<bool, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let resp: GroupTurnKeepAliveResponse = bridge
+    .0
+    .run_mobile_plugin_async(
+      "acquireGroupTurnKeepAlive",
+      serde_json::json!({}),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(resp.active)
+}
+
+/// Mark one group turn finished; the service stops itself when the last
+/// turn ends. Safe to call even when nothing was acquired.
+#[cfg(target_os = "android")]
+pub async fn release_group_turn_keep_alive(app: &AppHandle) -> Result<bool, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let resp: GroupTurnKeepAliveResponse = bridge
+    .0
+    .run_mobile_plugin_async(
+      "releaseGroupTurnKeepAlive",
+      serde_json::json!({}),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(resp.active)
+}
+
 #[cfg(mobile)]
 pub async fn open_external_url(app: &AppHandle, url: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();

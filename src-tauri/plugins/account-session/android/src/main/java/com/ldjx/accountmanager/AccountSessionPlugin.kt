@@ -634,6 +634,28 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    // ---- Group-turn keep-alive: foreground service (see GroupTurnKeepAliveService.kt) ----
+
+    @Command
+    fun acquireGroupTurnKeepAlive(invoke: Invoke) {
+        try {
+            val active = GroupTurnKeepAliveService.acquire(activity)
+            invoke.resolve(JSObject().apply { put("active", active) })
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: "Failed to start group turn keep-alive")
+        }
+    }
+
+    @Command
+    fun releaseGroupTurnKeepAlive(invoke: Invoke) {
+        try {
+            val active = GroupTurnKeepAliveService.release(activity)
+            invoke.resolve(JSObject().apply { put("active", active) })
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: "Failed to stop group turn keep-alive")
+        }
+    }
+
     @Command
     fun ensureSingBoxBinary(invoke: Invoke) {
         try {
