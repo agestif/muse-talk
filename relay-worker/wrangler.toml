@@ -1,10 +1,14 @@
-name = "maam-sync-relay"
+# TODO-RELAY-ADNA (D4 belum dijawab): deploy Worker ini ke akun Cloudflare
+# Adna sendiri, lalu isi route di bawah dengan domain/subdomain milik Adna.
+# JANGAN pakai route milik upstream (lihat spesifikasi fix e).
+# TODO-D4: sampai Adna memilih backend sinkronisasi, JANGAN deploy
+# wrangler.toml ini dan JANGAN aktifkan relay di app (relay default di kode
+# dimatikan fail-closed).
+name = "muse-talk-sync-relay"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
-routes = [
-  { pattern = "sync.ldjx7.qzz.io", custom_domain = true }
-]
+# routes = [{ pattern = "sync.TODO-DOMAIN-ADNA", custom_domain = true }]
 
 [[durable_objects.bindings]]
 name = "RELAY_DROPS"
