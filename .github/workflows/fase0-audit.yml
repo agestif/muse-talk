@@ -1,0 +1,151 @@
+# fase0-audit.yml - ADAPTASI untuk basis sam (fork sam666-byte, head 8d5f32f)
+#
+# Asal: fase0/fix-audit-01-ci-diff-audit.yml (workflow audit lawan upstream
+# ldjx7 v0.5.1). File ini adalah VERSI ADAPTASI, ditulis 6 Des 2026 oleh
+# builder verifikasi atas perintah koordinator: diff 25 path lawan upstream
+# SUDAH DITERIMA Adna (Opsi C dibatalkan 22:40-22:41 WIB; bangun di atas kode
+# sam apa adanya), jadi langkah diff TIDAK BOLEH lagi menggagalkan run.
+#
+# Perubahan terhadap aslinya (rincian lengkap di fase0-audit-perubahan.md):
+#  A. Job diff-upstream: gerbang "klaim 6 file" (sys.exit(1) bila ada file di
+#     luar daftar) DIHAPUS. Diganti langkah laporan saja: cetak daftar file
+#     berubah + hitung baris tambah/hapus + unggah diff sebagai artefak,
+#     selalu exit 0. Perhitungan diff dan artefak TIDAK diubah.
+#  B. cargo audit: `|| true` DIHAPUS, menjadi gerbang yang menggagalkan run.
+#     `cargo install cargo-audit --locked` juga dibuat strict (tanpa || true).
+#  C. npm audit: `|| true` DIHAPUS, menjadi gerbang (--audit-level=high).
+#  D. DITAMBAH job step `cargo deny check` (gerbang): FASE0.md bagian 6
+#     mengklaim workflow ini memakai cargo deny, tetapi file aslinya TIDAK
+#     memuat langkah deny sama sekali. Tanpa deny.toml di repo, deny memakai
+#     konfigurasi default; bila run pertama gagal karena default itu, buat
+#     deny.toml dan catat alasannya, jangan hapus langkah ini diam-diam.
+#  E. Tidak ada perubahan lain: cargo check/test, npm run build, dan
+#     secrets-scan tetap menjadi gerbang yang menggagalkan run bila gagal.
+#  F. Workflow ini TIDAK login akun apa pun dan TIDAK memakai secret akun.
+#     Satu-satunya secret yang mungkin dibutuhkan di masa depan adalah
+#     keystore rilis (Fase 3), bukan di file ini.
+#  G. (Parent, 6 Des 22:47 WIB): langkah pindai ldjx7 di secrets-scan diubah
+#     jadi laporan saja, karena basis sam murni terbukti mengandung 8
+#     referensi ldjx7 (sync_bundle.rs, updater.rs, main.ts) sehingga sebagai
+#     gerbang ia pasti merah. Gerbang ldjx7 aktif setelah fix-audit-e/f/06
+#     mendarat. Jangan kembalikan langkah ini jadi gerbang sebelum itu.
+#
+# Tempat file ini: .github/workflows/fase0-audit.yml di repo agestif/muse-talk.
+# Commit file ini PERTAMA (sebelum commit rebrand/app-lock), supaya run
+# audit hijau di atas basis sam murni menjadi garis dasar.
+#
+# Aturan penulisan: dokumen ini tidak memakai em-dash.
+
+name: fase0-audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  diff-upstream:
+    name: diff lawan upstream ldjx7 v0.5.1 (laporan saja, tidak menggagalkan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: refork
+      - name: Ambil upstream v0.5.1
+        run: |
+          git clone --depth 1 --branch v0.5.1 \
+            https://github.com/ldjx7/multi-agent-account-manager.git upstream
+      - name: Hitung diff (tanpa .git)
+        run: |
+          diff -ru -x .git upstream refork > diff-upstream.txt || true
+          echo "--- file yang berbeda ---"
+          grep '^diff -ru' diff-upstream.txt || echo "(tidak ada diff)"
+          echo "--- ringkasan per file ---"
+          grep -c '^+' diff-upstream.txt || true
+      - name: Simpan diff sebagai artefak
+        uses: actions/upload-artifact@v4
+        with:
+          name: diff-upstream-v051
+          path: diff-upstream.txt
+      - name: "Laporan diff (ADAPTASI: tidak menggagalkan run)"
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          # ADAPTASI (basis sam, Adna 6 Des 22:40 WIB): diff 25 path lawan
+          # upstream SUDAH DITERIMA Adna, jadi langkah ini hanya melapor.
+          # Tidak ada daftar "allowed", tidak ada sys.exit(1). Bila suatu
+          # hari ada gerbang diff lagi, itu keputusan Adna yang baru, bukan
+          # file ini yang mengarangnya diam-diam.
+          changed = set()
+          added = removed = 0
+          for line in open("diff-upstream.txt", encoding="utf-8", errors="replace"):
+              m = re.match(r"diff -ru .* refork/(.+)$", line.rstrip())
+              if m:
+                  changed.add(m.group(1))
+              m2 = re.match(r"Only in refork(?:: |/)(.+)$", line.rstrip())
+              if m2:
+                  changed.add(m2.group(1))
+              if line.startswith("+") and not line.startswith("+++"):
+                  added += 1
+              elif line.startswith("-") and not line.startswith("---"):
+                  removed += 1
+          print("file berubah:", len(changed))
+          for f in sorted(changed):
+              print(" -", f)
+          print("baris tambah:", added, "| baris hapus:", removed)
+          print("Diff diterima sebagai basis sam (keputusan Adna); langkah ini selalu lolos.")
+          PYEOF
+
+  rust-check:
+    name: cargo check + cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.85"
+      - name: cargo check
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: "cargo audit (gerbang, ADAPTASI: tanpa || true)"
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --manifest-path src-tauri/Cargo.toml
+      - name: cargo deny check (gerbang, DITAMBAH saat adaptasi)
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny check --manifest-path src-tauri/Cargo.toml
+
+  frontend-build:
+    name: npm ci + npm run build + npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  secrets-scan:
+    name: pindai secret dan URL upstream
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Referensi ldjx7 di kode Rust/TS (laporan saja sampai fix e/f/06)
+        run: |
+          echo "Basis sam murni masih mengandung referensi ldjx7 (relay/update/community)."
+          echo "Ini diharapkan sebelum fix-audit-e/f/06. Langkah ini hanya melapor."
+          grep -rn "ldjx7" src-tauri/src src/main.ts src-tauri/plugins/account-session/src --include="*.rs" --include="*.ts" || echo "Tidak ada referensi ldjx7 di kode Rust/TS."
+          echo "Gerbang ldjx7 aktif setelah fix e/f/06 mendarat."
+      - name: Tidak boleh ada kredensial di repo
+        run: |
+          if grep -rniE "api[_-]?key\s*[:=]\s*['\"][A-Za-z0-9]{16,}" src-tauri/src src/ --include="*.rs" --include="*.ts" | grep -v test; then
+            echo "Kandidat kredensial hardcode ditemukan, periksa manual."
+            exit 1
+          fi
+          echo "Pindai kredensial selesai."
