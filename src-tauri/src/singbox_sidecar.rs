@@ -768,12 +768,65 @@ fn push_unique_node(
   }
 }
 
-/// Parse a WireGuard `.conf` file ([Interface]/[Peer] INI format) into a
-/// sing-box wireguard outbound node. sing-box 1.11 still accepts the
-/// `wireguard` outbound type, so the node plugs into the existing pool
-/// pipeline (mixed inbound on 127.0.0.1 -> wireguard outbound) unchanged.
-/// This is per-account proxying through WireGuard, NOT a system-wide TUN VPN.
-fn parse_wireguard_conf(raw: &str) -> Option<SubscriptionNode> {
+/// Append a default CIDR prefix to a bare WireGuard tunnel address, mirroring
+/// the Clash import path: /32 for IPv4, /128 for IPv6. sing-box rejects a
+/// bare address such as "10.8.0.2" with a fatal decode error.
+fn normalize_wg_address(addr: &str) -> String {
+  if addr.contains('/') {
+    addr.to_string()
+  } else if addr.contains(':') {
+    format!("{addr}/128")
+  } else {
+    format!("{addr}/32")
+  }
+}
+
+/// Split a WireGuard endpoint ("host:port" or "[ipv6]:port") into (server, port).
+fn parse_wg_endpoint(endpoint: &str) -> Option<(String, u16)> {
+  if let Some(rest) = endpoint.strip_prefix('[') {
+    let (host, tail) = rest.split_once(']')?;
+    let port = tail.strip_prefix(':')?.parse::<u16>().ok().filter(|p| *p > 0)?;
+    Some((host.to_string(), port))
+  } else {
+    let (host, port_s) = endpoint.rsplit_once(':')?;
+    let port = port_s.parse::<u16>().ok().filter(|p| *p > 0)?;
+    Some((host.to_string(), port))
+  }
+}
+
+/// One [Peer] section of a WireGuard .conf file.
+#[derive(Default)]
+struct WgPeer {
+  public_key: Option<String>,
+  pre_shared_key: Option<String>,
+  endpoint: Option<String>,
+  reserved: Option<Vec<u64>>,
+  /// PersistentKeepalive parsed from this peer (or the [Interface] fallback).
+  /// Validated here (0..=65535) but intentionally NOT emitted into the
+  /// outbound: sing-box 1.11.4's wireguard outbound has no keepalive field
+  /// in either format, verified with `sing-box check` (persistent_keepalive,
+  /// persistent_keepalive_interval, keepalive and keep_alive are all
+  /// rejected as unknown fields, at outbound and peers[] level). Keepalive
+  /// only exists in the wireguard *endpoint* format
+  /// (endpoints[].peers[].persistent_keepalive_interval), which is the
+  /// deferred legacy-format migration. Emitting any of those names would
+  /// make the generated config fail `sing-box check`. The value is kept so
+  /// the migration can use it.
+  keepalive: Option<u16>,
+}
+
+/// Parse a WireGuard `.conf` file ([Interface]/[Peer] INI format) into one
+/// sing-box wireguard outbound node per [Peer] section. sing-box 1.11 still
+/// accepts the `wireguard` outbound type, so the nodes plug into the
+/// existing pool pipeline (mixed inbound on 127.0.0.1 -> wireguard outbound)
+/// unchanged. This is per-account proxying through WireGuard, NOT a
+/// system-wide TUN VPN.
+///
+/// Returns an empty vec when the file is unusable (missing PrivateKey /
+/// Address, no [Peer] section, a malformed keepalive, or any [Peer] section
+/// missing PublicKey / Endpoint). Failing the whole import is deliberate: a
+/// peer must never be dropped silently.
+fn parse_wireguard_conf(raw: &str) -> Vec<SubscriptionNode> {
   // Pasting a multi-line .conf into a single-line <input> strips newlines in
   // browsers; when the text arrives flattened (no line breaks at all),
   // re-insert breaks before known headers/keys. Real file text (with
@@ -807,10 +860,10 @@ fn parse_wireguard_conf(raw: &str) -> Option<SubscriptionNode> {
   let mut private_key: Option<String> = None;
   let mut addresses: Vec<String> = Vec::new();
   let mut mtu: Option<u64> = None;
-  let mut peer_public_key: Option<String> = None;
-  let mut pre_shared_key: Option<String> = None;
-  let mut endpoint: Option<String> = None;
-  let mut reserved: Option<Vec<u64>> = None;
+  let mut interface_keepalive: Option<u16> = None;
+  let mut keepalive_invalid = false;
+  let mut peers: Vec<WgPeer> = Vec::new();
+  let mut current_peer: Option<WgPeer> = None;
 
   for line in raw.lines() {
     let line = line.trim();
@@ -818,7 +871,15 @@ fn parse_wireguard_conf(raw: &str) -> Option<SubscriptionNode> {
       continue;
     }
     if line.starts_with('[') && line.ends_with(']') {
-      section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+      let next = line[1..line.len() - 1].trim().to_ascii_lowercase();
+      if next == "peer" {
+        // Starting a new [Peer] section finalizes the previous one.
+        if let Some(peer) = current_peer.take() {
+          peers.push(peer);
+        }
+        current_peer = Some(WgPeer::default());
+      }
+      section = next;
       continue;
     }
     let Some((key, value)) = line.split_once('=') else {
@@ -836,59 +897,115 @@ fn parse_wireguard_conf(raw: &str) -> Option<SubscriptionNode> {
           .collect();
       }
       ("interface", "mtu") => mtu = value.parse::<u64>().ok(),
-      ("peer", "publickey") => peer_public_key = Some(value),
-      ("peer", "presharedkey") => pre_shared_key = Some(value),
-      ("peer", "endpoint") => endpoint = Some(value),
+      ("interface", "persistentkeepalive") => match value.parse::<u16>() {
+        Ok(v) => interface_keepalive = Some(v),
+        Err(_) => keepalive_invalid = true,
+      },
+      ("peer", "publickey") => {
+        current_peer.get_or_insert_with(WgPeer::default).public_key = Some(value);
+      }
+      ("peer", "presharedkey") => {
+        current_peer.get_or_insert_with(WgPeer::default).pre_shared_key = Some(value);
+      }
+      ("peer", "endpoint") => {
+        current_peer.get_or_insert_with(WgPeer::default).endpoint = Some(value);
+      }
       ("peer", "reserved") => {
         let parsed: Vec<u64> = value
           .split(',')
           .filter_map(|s| s.trim().parse::<u64>().ok())
           .collect();
         if parsed.len() == 3 {
-          reserved = Some(parsed);
+          current_peer.get_or_insert_with(WgPeer::default).reserved = Some(parsed);
         }
       }
+      ("peer", "persistentkeepalive") => match value.parse::<u16>() {
+        Ok(v) => {
+          current_peer.get_or_insert_with(WgPeer::default).keepalive = Some(v);
+        }
+        Err(_) => keepalive_invalid = true,
+      },
       _ => {}
     }
   }
 
-  let private_key = private_key.filter(|s| !s.is_empty())?;
-  let peer_public_key = peer_public_key.filter(|s| !s.is_empty())?;
-  let endpoint = endpoint.filter(|s| !s.is_empty())?;
-  if addresses.is_empty() {
-    return None;
+  if let Some(peer) = current_peer.take() {
+    peers.push(peer);
   }
 
-  // Endpoint is "host:port" or "[ipv6]:port".
-  let (server, port) = if let Some(rest) = endpoint.strip_prefix('[') {
-    let (host, tail) = rest.split_once(']')?;
-    let port = tail.strip_prefix(':')?.parse::<u16>().ok().filter(|p| *p > 0)?;
-    (host.to_string(), port)
-  } else {
-    let (host, port_s) = endpoint.rsplit_once(':')?;
-    let port = port_s.parse::<u16>().ok().filter(|p| *p > 0)?;
-    (host.to_string(), port)
+  // A malformed keepalive means the pasted file is mangled: fail the whole
+  // import instead of silently importing a tunnel with wrong settings.
+  if keepalive_invalid {
+    return Vec::new();
+  }
+  let private_key = match private_key.filter(|s| !s.is_empty()) {
+    Some(k) => k,
+    None => return Vec::new(),
   };
+  if addresses.is_empty() || peers.is_empty() {
+    return Vec::new();
+  }
+  let addresses: Vec<String> = addresses.iter().map(|a| normalize_wg_address(a)).collect();
 
-  let mut out = serde_json::Map::new();
-  out.insert("type".to_string(), json!("wireguard"));
-  out.insert("server".to_string(), json!(server));
-  out.insert("server_port".to_string(), json!(port));
-  out.insert("private_key".to_string(), json!(private_key));
-  out.insert("peer_public_key".to_string(), json!(peer_public_key));
-  if let Some(psk) = pre_shared_key.filter(|s| !s.is_empty()) {
-    out.insert("pre_shared_key".to_string(), json!(psk));
-  }
-  out.insert("local_address".to_string(), json!(addresses));
-  if let Some(m) = mtu.filter(|m| *m > 0) {
-    out.insert("mtu".to_string(), json!(m));
-  }
-  if let Some(r) = reserved {
-    out.insert("reserved".to_string(), json!(r));
+  // Validate every peer before building any node: a peer without a public
+  // key or a usable endpoint cannot become a node, and dropping it quietly
+  // would leave the user with fewer tunnels than the file promised.
+  let mut valid: Vec<(String, Option<String>, String, u16, Option<Vec<u64>>)> = Vec::new();
+  for mut peer in peers {
+    // A peer-level keepalive wins; an [Interface] keepalive is the fallback.
+    if peer.keepalive.is_none() {
+      peer.keepalive = interface_keepalive;
+    }
+    let public_key = match peer.public_key.filter(|s| !s.is_empty()) {
+      Some(k) => k,
+      None => return Vec::new(),
+    };
+    let endpoint = match peer.endpoint.filter(|s| !s.is_empty()) {
+      Some(e) => e,
+      None => return Vec::new(),
+    };
+    let (server, port) = match parse_wg_endpoint(&endpoint) {
+      Some(v) => v,
+      None => return Vec::new(),
+    };
+    valid.push((
+      public_key,
+      peer.pre_shared_key.filter(|s| !s.is_empty()),
+      server,
+      port,
+      peer.reserved,
+    ));
   }
 
-  let name = format!("WireGuard {server}:{port}");
-  Some(make_node("wireguard", name, server, port, Value::Object(out)))
+  let multi = valid.len() > 1;
+  let mut nodes = Vec::new();
+  for (i, (public_key, pre_shared_key, server, port, reserved)) in valid.into_iter().enumerate() {
+    let mut out = serde_json::Map::new();
+    out.insert("type".to_string(), json!("wireguard"));
+    out.insert("server".to_string(), json!(server));
+    out.insert("server_port".to_string(), json!(port));
+    out.insert("private_key".to_string(), json!(&private_key));
+    out.insert("peer_public_key".to_string(), json!(public_key));
+    if let Some(psk) = pre_shared_key {
+      out.insert("pre_shared_key".to_string(), json!(psk));
+    }
+    out.insert("local_address".to_string(), json!(&addresses));
+    if let Some(m) = mtu.filter(|m| *m > 0) {
+      out.insert("mtu".to_string(), json!(m));
+    }
+    if let Some(r) = reserved {
+      out.insert("reserved".to_string(), json!(r));
+    }
+    // NOTE: no keepalive field is emitted here on purpose; see the
+    // `keepalive` field on WgPeer for why sing-box 1.11.4 has none.
+    let name = if multi {
+      format!("WireGuard {server}:{port} #{}", i + 1)
+    } else {
+      format!("WireGuard {server}:{port}")
+    };
+    nodes.push(make_node("wireguard", name, server, port, Value::Object(out)));
+  }
+  nodes
 }
 
 pub fn parse_subscription_content(raw: &str) -> Result<Vec<SubscriptionNode>, String> {
@@ -900,13 +1017,14 @@ pub fn parse_subscription_content(raw: &str) -> Result<Vec<SubscriptionNode>, St
   let mut nodes = Vec::new();
   let mut seen_ids = HashSet::new();
 
-  // WireGuard .conf import (single peer per file).
+  // WireGuard .conf import (one node per [Peer] section).
   let lower_head = trimmed.to_ascii_lowercase();
   if lower_head.contains("[interface]") && lower_head.contains("[peer]") {
-    if let Some(node) = parse_wireguard_conf(trimmed) {
-      return Ok(vec![node]);
+    let nodes = parse_wireguard_conf(trimmed);
+    if nodes.is_empty() {
+      return Err("WireGuard 配置解析失败：缺少 PrivateKey / Address，或某个 [Peer] 缺少 PublicKey / Endpoint".to_string());
     }
-    return Err("WireGuard 配置解析失败：缺少 PrivateKey / Address / PublicKey / Endpoint".to_string());
+    return Ok(nodes);
   }
 
   if trimmed.starts_with('{') {
@@ -2293,6 +2411,93 @@ mod tests {
     let flat_nodes = parse_subscription_content(&flat).expect("flattened conf should parse");
     assert_eq!(flat_nodes.len(), 1);
     assert_eq!(flat_nodes[0].server, "wg.example.com");
+  }
+
+  /// Run `sing-box check` on a generated config when the binary resolves.
+  /// Prints whether the check ran so a silently skipped check is visible.
+  fn assert_singbox_check(cfg: &Value, label: &str) {
+    if let Ok(bin) = desktop_runtime::resolve_singbox_binary() {
+      eprintln!("sing-box check ({label}): running with {}", bin.display());
+      let tmp = std::env::temp_dir().join(format!("singbox-test-{}.json", uuid::Uuid::new_v4()));
+      std::fs::write(&tmp, serde_json::to_vec_pretty(cfg).unwrap()).unwrap();
+      let status = std::process::Command::new(&bin)
+        .arg("check")
+        .arg("-c")
+        .arg(&tmp)
+        .status()
+        .unwrap();
+      let _ = std::fs::remove_file(&tmp);
+      assert!(status.success(), "sing-box check failed for {label}");
+    } else {
+      eprintln!("sing-box check ({label}): skipped (binary not found)");
+    }
+  }
+
+  #[test]
+  fn parse_wireguard_conf_normalizes_bare_address() {
+    let conf = "[Interface]\nPrivateKey = aGVsbG8td29ybGQtdGVzdC1wcml2YXRlLWtleS0xMjM0NTY=\nAddress = 10.8.0.2, 2001:db8::2\nMTU = 1280\n\n[Peer]\nPublicKey = dGVzdC1wdWJsaWMta2V5LWZvci13aXJlZ3VhcmQtMTIzNDU=\nEndpoint = wg.example.com:51820\n";
+    let nodes = parse_subscription_content(conf).expect("bare-address conf should parse");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(
+      nodes[0].outbound["local_address"],
+      json!(["10.8.0.2/32", "2001:db8::2/128"])
+    );
+    let cfg = build_singbox_config(&[(18000, &nodes[0], true)], None);
+    assert_singbox_check(&cfg, "bare address");
+  }
+
+  #[test]
+  fn parse_wireguard_conf_keepalive_conf_stays_valid() {
+    let conf = "[Interface]\nPrivateKey = aGVsbG8td29ybGQtdGVzdC1wcml2YXRlLWtleS0xMjM0NTY=\nAddress = 10.8.0.2/32\n\n[Peer]\nPublicKey = dGVzdC1wdWJsaWMta2V5LWZvci13aXJlZ3VhcmQtMTIzNDU=\nEndpoint = wg.example.com:51820\nPersistentKeepalive = 25\n";
+    let nodes = parse_subscription_content(conf).expect("keepalive conf should parse");
+    assert_eq!(nodes.len(), 1);
+    // sing-box 1.11.4 has no keepalive field in the wireguard outbound: the
+    // value must NOT be emitted, or the generated config fails `sing-box check`.
+    assert!(nodes[0].outbound.get("persistent_keepalive").is_none());
+    assert!(nodes[0].outbound.get("persistent_keepalive_interval").is_none());
+    assert!(nodes[0].outbound.get("keepalive").is_none());
+    let cfg = build_singbox_config(&[(18000, &nodes[0], true)], None);
+    assert_singbox_check(&cfg, "keepalive conf");
+    // A malformed keepalive must fail the import instead of slipping through.
+    let bad = conf.replace("PersistentKeepalive = 25", "PersistentKeepalive = abc");
+    assert!(
+      parse_subscription_content(&bad).is_err(),
+      "non-numeric keepalive should fail the import"
+    );
+  }
+
+  #[test]
+  fn parse_wireguard_conf_multi_peer_returns_one_node_per_peer() {
+    let conf = "[Interface]\nPrivateKey = aGVsbG8td29ybGQtdGVzdC1wcml2YXRlLWtleS0xMjM0NTY=\nAddress = 10.8.0.2/32\nMTU = 1280\n\n[Peer]\nPublicKey = dGVzdC1wdWJsaWMta2V5LWZvci13aXJlZ3VhcmQtMTIzNDU=\nEndpoint = wg1.example.com:51820\n\n[Peer]\nPublicKey = cGVlci0yLXB1YmxpYy1rZXktdGVzdC0xMjM0NTY3ODkw\nPresharedKey = cGVlci0yLXBza3Rlc3QxMjM0NTY3ODkwYWJjZGVmZ2hpag==\nEndpoint = [2001:db8::1]:51821\nPersistentKeepalive = 25\n";
+    let nodes = parse_subscription_content(conf).expect("multi-peer conf should parse");
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0].name, "WireGuard wg1.example.com:51820 #1");
+    assert_eq!(nodes[0].server, "wg1.example.com");
+    assert_eq!(nodes[0].port, 51820);
+    assert_eq!(nodes[1].name, "WireGuard 2001:db8::1:51821 #2");
+    assert_eq!(nodes[1].server, "2001:db8::1");
+    assert_eq!(nodes[1].port, 51821);
+    assert_eq!(
+      nodes[1].outbound["peer_public_key"],
+      json!("cGVlci0yLXB1YmxpYy1rZXktdGVzdC0xMjM0NTY3ODkw")
+    );
+    assert!(nodes[1].outbound.get("pre_shared_key").is_some());
+    let cfg = build_singbox_config(
+      &nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (18000 + i as u16, n, true))
+        .collect::<Vec<_>>(),
+      None,
+    );
+    assert_singbox_check(&cfg, "multi-peer conf");
+    // A conf whose second peer lacks an endpoint must fail loudly, not
+    // silently import only the first peer.
+    let broken = conf.replace("Endpoint = [2001:db8::1]:51821\n", "");
+    assert!(
+      parse_subscription_content(&broken).is_err(),
+      "incomplete second peer should fail the import"
+    );
   }
 
   #[test]
