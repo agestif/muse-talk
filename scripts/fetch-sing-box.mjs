@@ -1,8 +1,26 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
 const SING_BOX_VERSION = "1.11.4";
+
+// TODO-HASH-ISI-DI-CI: isi dari halaman rilis resmi SagerNet v1.11.4.
+// JANGAN isi dari sumber lain. Build GAGAL bila hash target masih TODO.
+const SING_BOX_SHA256 = {
+  "sing-box-1.11.4-darwin-arm64.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-darwin-amd64.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-windows-amd64.zip": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-linux-amd64.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-android-arm64.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-android-armv7.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-android-amd64.tar.gz": "TODO-HASH-ISI-DI-CI",
+  "sing-box-1.11.4-android-386.tar.gz": "TODO-HASH-ISI-DI-CI",
+};
+
+function sha256Hex(buf) {
+  return createHash("sha256").update(buf).digest("hex");
+}
 const TARGET_ASSETS = {
   "aarch64-apple-darwin": {
     archive: `sing-box-${SING_BOX_VERSION}-darwin-arm64.tar.gz`,
@@ -81,9 +99,21 @@ async function fetchBinaryForTarget(target, binDir) {
     throw new Error(`Unsupported sing-box target triple: ${target}`);
   }
   const destPath = join(binDir, spec.outName);
+  // Cache binary tidak dipercaya begitu saja: hash arsip sudah diperiksa
+  // saat unduh (Hunk 2). Bila file tujuan sudah ada, tetap verifikasi
+  // ulang dengan menjalankan `sing-box version` dan membandingkan keluaran
+  // dengan versi yang diharapkan; bila gagal, unduh ulang.
   if (existsSync(destPath) && statSync(destPath).size > 1024 * 1024) {
-    console.log(`[sing-box] already present: ${destPath}`);
-    return;
+    try {
+      const out = execFileSync(destPath, ["version"], { encoding: "utf8" });
+      if (out.includes(`version ${SING_BOX_VERSION}`)) {
+        console.log(`[sing-box] already present and version matches: ${destPath}`);
+        return;
+      }
+    } catch {
+      // Lanjut ke unduh ulang di bawah.
+    }
+    console.log(`[sing-box] cached binary tidak cocok, unduh ulang: ${destPath}`);
   }
 
   const url = `https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/${spec.archive}`;
@@ -93,6 +123,19 @@ async function fetchBinaryForTarget(target, binDir) {
     throw new Error(`Failed to download ${url}: HTTP ${resp.status}`);
   }
   const bytes = Buffer.from(await resp.arrayBuffer());
+  const want = SING_BOX_SHA256[spec.archive];
+  if (!want || want === "TODO-HASH-ISI-DI-CI" || !/^[0-9a-f]{64}$/.test(want)) {
+    throw new Error(
+      `SHA-256 untuk ${spec.archive} belum diisi (TODO-HASH-ISI-DI-CI). Isi dari halaman rilis resmi SagerNet v1.11.4, jangan lanjut tanpa hash.`,
+    );
+  }
+  const got = sha256Hex(bytes);
+  if (got !== want.toLowerCase()) {
+    throw new Error(
+      `SHA-256 ${spec.archive} tidak cocok: didapat ${got}, diharapkan ${want}. Hapus file dan unduh ulang dari rilis resmi.`,
+    );
+  }
+  console.log(`[sing-box] SHA-256 cocok: ${spec.archive}`);
   const tmpDir = join(binDir, `.tmp-${target}`);
   rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
