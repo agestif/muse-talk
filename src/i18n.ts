@@ -19,9 +19,9 @@ function loadLanguage(): AppLanguage {
 }
 
 function appTitle(lang: AppLanguage): string {
-  if (lang === "en") return "叠号 · AI Account Manager";
-  if (lang === "id") return "叠号 · Pengelola Akun AI";
-  return "叠号";
+  if (lang === "en") return "Muse Talk · AI Account Manager";
+  if (lang === "id") return "Muse Talk · Pengelola Akun AI";
+  return "Muse Talk";
 }
 
 let language = loadLanguage();

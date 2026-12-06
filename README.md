@@ -1,4 +1,4 @@
-# 叠号 (Multi-Agent Account Manager)
+# Muse Talk (Multi-Agent Account Manager)
 
 [![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
 
@@ -11,7 +11,7 @@
 
 > Laporan masalah · Permintaan adaptasi platform AI baru · Diskusi trik multi-akun｜Nomor grup QQ **`1134249277`** · Pindai kode QR untuk gabung grup WeChat · [Grup Telegram](https://t.me/+MvesIGdQFGxiODk9)
 
-Aplikasi lintas platform (macOS / Windows / Android / iOS) berbasis Tauri 2 untuk isolasi multi-akun asisten AI dan perpindahan cepat antar akun; setelah diinstal, nama aplikasinya adalah **叠号**.
+Aplikasi lintas platform (macOS / Windows / Android / iOS) berbasis Tauri 2 untuk isolasi multi-akun asisten AI dan perpindahan cepat antar akun; setelah diinstal, nama aplikasinya adalah **Muse Talk**.
 
 ## Layanan yang Didukung & Fitur Utama
 
