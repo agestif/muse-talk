@@ -4338,6 +4338,11 @@ pub struct ManagerSnapshot {
   pub custom_providers: Vec<CustomProviderRecord>,
   #[serde(default)]
   pub prompt_templates: Vec<PromptTemplate>,
+  /// FASE 0 (16): true bila passphrase sync ada di memori sesi (bukan di
+  /// store). Frontend memakai ini untuk memberi tahu pengguna bila
+  /// auto-sync aktif tetapi passphrase sesi belum dimasukkan.
+  #[serde(default)]
+  pub session_sync_passphrase_set: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4432,6 +4437,43 @@ fn is_quota_value_low(val: &str) -> bool {
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
+/// FASE 0 (g): true bila kuota plan akun habis TAPI topup (saldo berbayar)
+/// masih tersedia. Dipakai untuk menegakkan sakelar allow_paid_topup_fallback
+/// pada target eksplisit grup: tanpa sakelar, akun seperti ini ditolak supaya
+/// topup tidak terpakai diam-diam. Extra yang berupa batas (cap) bulanan /
+/// mingguan bukan topup, jadi tidak dihitung.
+fn account_plan_depleted_with_topup(acc: &AccountRecord) -> bool {
+  let Some(d) = &acc.quota_detail else {
+    return false;
+  };
+  let plan_used = d.plan_used_percent.map(|p| p.min(100));
+  let plan_depleted =
+    plan_used.is_some_and(|p| p >= 100) || is_quota_value_depleted(d.plan_value.as_str());
+  if !plan_depleted {
+    return false;
+  }
+  let extra_is_cap = d.extra_label.as_deref().is_some_and(|lbl| {
+    let lower = lbl.to_ascii_lowercase();
+    lbl.contains('月')
+      || lbl.contains('周')
+      || lower.contains("monthly")
+      || lower.contains("weekly")
+  });
+  if extra_is_cap {
+    return false;
+  }
+  let has_extra =
+    d.extra_label.is_some() || d.extra_value.is_some() || d.extra_used_percent.is_some();
+  if !has_extra {
+    return false;
+  }
+  let extra_used = d.extra_used_percent.map(|p| p.min(100));
+  let extra_val = d.extra_value.as_deref().unwrap_or("");
+  let extra_depleted =
+    extra_used.is_some_and(|p| p >= 100) || is_quota_value_depleted(extra_val);
+  !extra_depleted
+}
+
 fn evaluate_account_quota(acc: &AccountRecord) -> AccountQuotaEval {
   if let Some(d) = &acc.quota_detail {
     let plan_used = d.plan_used_percent.map(|p| p.min(100));
@@ -4480,19 +4522,15 @@ fn evaluate_account_quota(acc: &AccountRecord) -> AccountQuotaEval {
     }
 
     if plan_depleted {
-      if !has_extra || extra_depleted {
-        return AccountQuotaEval {
-          depleted: true,
-          sticky_ok: false,
-          tier: 4,
-          effective_used_pct: 100,
-        };
-      }
+      // FASE 0 (g): kuota plan habis berarti DEPLETED, walau topup (saldo
+      // berbayar) masih ada. Topup TIDAK PERNAH dipakai diam-diam.
+      // Pemakaian topup hanya bila pengguna menyalakan sakelar eksplisit
+      // allow_paid_topup_fallback dan memilih akun itu manual.
       return AccountQuotaEval {
-        depleted: false,
-        sticky_ok: !extra_low,
-        tier: if extra_low { 2 } else { 1 },
-        effective_used_pct: extra_used.unwrap_or(if extra_low { 90 } else { 50 }),
+        depleted: true,
+        sticky_ok: false,
+        tier: 4,
+        effective_used_pct: 100,
       };
     }
 
@@ -4604,6 +4642,10 @@ struct InnerState {
   global_shortcut_error: Option<String>,
   active_group_id: Option<String>,
   lan_sync_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+  // FASE 0 (16): passphrase sync HANYA di memori sesi (tidak pernah ke
+  // accounts.json). Dipakai auto-push/pull; dimasukkan pengguna saat
+  // mengaktifkan auto-sync atau saat push/pull manual.
+  session_sync_passphrase: Option<String>,
   active_relay_drop: Option<crate::sync_bundle::ActiveRelayDrop>,
   pending_open_urls: HashMap<AccountKey, String>,
   protocol_capture_enabled: bool,
@@ -4800,7 +4842,9 @@ fn pick_protocol_auto_approve_decision(
     return None;
   }
   if provider_id.is_muse() {
-    for target in ["allow_once", "allow", "allow_session", "allow_always"] {
+    // Hanya izin sekali jalan yang boleh otomatis. allow_always (izin
+    // permanen) TIDAK PERNAH otomatis; pengguna harus menyetujuinya manual.
+    for target in ["allow_once", "allow_session"] {
       if let Some(opt) = approval
         .options
         .iter()
@@ -5099,6 +5143,7 @@ impl SessionManager {
         global_shortcut_error: None,
         active_group_id: None,
         lan_sync_cancel: None,
+        session_sync_passphrase: None,
         active_relay_drop: None,
         pending_open_urls: HashMap::new(),
         protocol_capture_enabled: false,
@@ -5500,6 +5545,10 @@ impl SessionManager {
       protocol_capture_enabled: locked.protocol_capture_enabled,
       custom_providers: locked.store.custom_providers.clone(),
       prompt_templates: locked.store.prompt_templates.clone(),
+      session_sync_passphrase_set: locked
+        .session_sync_passphrase
+        .as_ref()
+        .is_some_and(|p| !p.trim().is_empty()),
     }
   }
 
@@ -6508,6 +6557,7 @@ impl SessionManager {
         lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        allow_paid_topup_fallback: false,
       };
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
@@ -11560,6 +11610,38 @@ impl SessionManager {
     }
   }
 
+  /// FASE 0 (g): sakelar per akun untuk pemakaian topup. Hanya berpengaruh
+  /// bila akun dipilih manual (target eksplisit grup); routing otomatis
+  /// tidak pernah memakai topup.
+  pub async fn set_account_allow_paid_topup_fallback(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    enabled: bool,
+  ) -> Result<ManagerSnapshot, String> {
+    let _ = app;
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let mut locked = self.inner.lock().await;
+    let idx = locked
+      .store
+      .accounts
+      .iter()
+      .position(|a| a.provider_id == provider_id && a.uuid == uuid)
+      .ok_or_else(|| "未找到对应的账号记录".to_string())?;
+    if locked.store.accounts[idx].allow_paid_topup_fallback == enabled {
+      return Ok(Self::snapshot_from_locked(&locked));
+    }
+    let previous = locked.store.accounts[idx].allow_paid_topup_fallback;
+    locked.store.accounts[idx].allow_paid_topup_fallback = enabled;
+    if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+      locked.store.accounts[idx].allow_paid_topup_fallback = previous;
+      return Err(err);
+    }
+    Ok(Self::snapshot_from_locked(&locked))
+  }
+
   pub async fn set_account_lightweight_chat(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -13964,6 +14046,7 @@ impl SessionManager {
     reply_sound_custom_data_url: Option<String>,
     clear_reply_sound_custom: Option<bool>,
     notify_only_when_background: Option<bool>,
+    auto_route_on_quota_depleted: Option<bool>,
   ) -> Result<ManagerSnapshot, String> {
     let shortcut = raw_shortcut.trim().to_string();
     if shortcut.chars().count() > 80 {
@@ -14053,6 +14136,8 @@ impl SessionManager {
       };
       let next_notify_bg_only =
         notify_only_when_background.unwrap_or(previous.notify_only_when_background);
+      let next_auto_route =
+        auto_route_on_quota_depleted.unwrap_or(previous.auto_route_on_quota_depleted);
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
@@ -14067,6 +14152,7 @@ impl SessionManager {
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
+      locked.store.settings.auto_route_on_quota_depleted = next_auto_route;
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
         locked.store.settings = previous;
         return Err(err);
@@ -15040,7 +15126,8 @@ impl SessionManager {
     let _ = self.stop_lan_sync_share(app).await;
 
     let pass = match passphrase.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-      Some(p) => crate::sync_bundle::validate_sync_passphrase(p)?,
+      // FASE 0 (10): berbagi LAN memakai validator LAN (PIN 6 digit diizinkan).
+      Some(p) => crate::sync_bundle::validate_lan_share_passphrase(p)?,
       None => crate::sync_bundle::generate_lan_pin(),
     };
 
@@ -15048,7 +15135,7 @@ impl SessionManager {
       .build_sync_bundle_payload(app, include_proxy, account_keys.as_deref())
       .await?;
     let account_count = payload.accounts.len();
-    let encrypted = crate::sync_bundle::encrypt_sync_bundle(&payload, &pass)?;
+    let encrypted = crate::sync_bundle::encrypt_sync_bundle_lan(&payload, &pass)?;
     let started = crate::sync_bundle::spawn_lan_sync_server(encrypted, pass.clone(), 3, 180).await?;
 
     {
@@ -15148,7 +15235,8 @@ impl SessionManager {
     }
     let (ip, port, pass) = crate::sync_bundle::parse_lan_target(&address, &passphrase)?;
     let encrypted = crate::sync_bundle::fetch_lan_sync_bundle(ip, port, &pass).await?;
-    let payload = crate::sync_bundle::decrypt_sync_bundle(&encrypted, &pass)?;
+    // FASE 0 (10): tarik LAN memakai dekripsi LAN (PIN 6 digit diizinkan).
+    let payload = crate::sync_bundle::decrypt_sync_bundle_lan(&encrypted, &pass)?;
     self.apply_sync_bundle(app, payload, include_proxy).await
   }
 
@@ -15198,11 +15286,12 @@ impl SessionManager {
         .unwrap_or_else(|| req_cfg.gist_id.trim())
         .to_string();
       next.slot_id = clean_slot;
-      if let Some(pass) = sync_passphrase {
-        if !pass.trim().is_empty() {
-          next.sync_passphrase = pass.to_string();
-        }
-      }
+      // FASE 0 (16): passphrase TIDAK PERNAH ditulis ke store. Simpan hanya
+      // di memori sesi, dan hanya setelah store berhasil tersimpan.
+      let session_pass = sync_passphrase
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
       if let Some(ts) = exported_at_ms {
         next.last_sync_at_ms = now_ms();
         if ts > next.last_remote_exported_at_ms {
@@ -15216,6 +15305,9 @@ impl SessionManager {
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
         locked.store.settings.webdav = previous;
         return Err(err);
+      }
+      if let Some(pass) = session_pass {
+        locked.session_sync_passphrase = Some(pass);
       }
       Self::snapshot_from_locked(&locked)
     };
@@ -15293,7 +15385,8 @@ impl SessionManager {
     include_proxy: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
     crate::sync_bundle::validate_cloud_sync_request_config(&cfg, true)?;
-    let _ = crate::sync_bundle::validate_sync_passphrase(&passphrase)?;
+    // FASE 0 (10): tanpa pra-validasi panjang di sini; decrypt_sync_bundle
+    // memberi pesan legacy yang jelas bila passphrase lama terlalu pendek.
     let _guard = self.webdav_sync_lock.lock().await;
     let encrypted = crate::sync_bundle::download_cloud_sync_bundle(app, &cfg).await?;
     let payload = crate::sync_bundle::decrypt_sync_bundle(&encrypted, &passphrase)?;
@@ -15345,7 +15438,6 @@ impl SessionManager {
       next.auth_token = cfg.auth_token.trim().to_string();
       next.gist_id = cfg.gist_id.trim().to_string();
       next.slot_id = clean_slot;
-      next.sync_passphrase = sync_passphrase.to_string();
       next.auto_sync_enabled = auto_sync_enabled;
       next.auto_pull_on_startup = auto_pull_on_startup;
       next.auto_push_on_auth = auto_push_on_auth;
@@ -15361,6 +15453,16 @@ impl SessionManager {
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
         locked.store.settings.webdav = previous;
         return Err(err);
+      }
+      // FASE 0 (16): passphrase hanya di memori sesi. Bila auto-sync
+      // dimatikan, bersihkan juga memori supaya passphrase lama tidak
+      // dipakai auto-push diam-diam.
+      if auto_sync_enabled {
+        if !sync_passphrase.trim().is_empty() {
+          locked.session_sync_passphrase = Some(sync_passphrase.trim().to_string());
+        }
+      } else {
+        locked.session_sync_passphrase = None;
       }
       Self::snapshot_from_locked(&locked)
     };
@@ -15683,14 +15785,24 @@ impl SessionManager {
   }
 
   async fn run_cloud_auto_pull(self: &Arc<Self>, app: &AppHandle, is_startup: bool) {
-    let cfg = {
+    let (cfg, session_passphrase) = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return;
       }
-      locked.store.settings.webdav.clone()
+      (
+        locked.store.settings.webdav.clone(),
+        locked.session_sync_passphrase.clone(),
+      )
     };
-    if !cfg.auto_sync_enabled || cfg.sync_passphrase.trim().len() < 4 {
+    // FASE 0 (16): auto-sync HANYA jalan bila ada passphrase di memori sesi.
+    // Tanpa passphrase, lewati diam-diam; panel sync memberi tahu pengguna.
+    let Some(passphrase) = session_passphrase.filter(|p| !p.trim().is_empty()) else {
+      return;
+    };
+    if !cfg.auto_sync_enabled
+      || crate::sync_bundle::validate_sync_passphrase(&passphrase).is_err()
+    {
       return;
     }
     if is_startup && !cfg.auto_pull_on_startup {
@@ -15732,7 +15844,7 @@ impl SessionManager {
         return;
       }
     };
-    let payload = match crate::sync_bundle::decrypt_sync_bundle(&encrypted, &cfg.sync_passphrase) {
+    let payload = match crate::sync_bundle::decrypt_sync_bundle(&encrypted, &passphrase) {
       Ok(p) => p,
       Err(err) => {
         self
@@ -15797,14 +15909,23 @@ impl SessionManager {
     if !bypass_interval && (cur_ver == 0 || cur_ver == pushed_ver) {
       return;
     }
-    let cfg = {
+    let (cfg, session_passphrase) = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return;
       }
-      locked.store.settings.webdav.clone()
+      (
+        locked.store.settings.webdav.clone(),
+        locked.session_sync_passphrase.clone(),
+      )
     };
-    if !cfg.auto_sync_enabled || cfg.sync_passphrase.trim().len() < 4 {
+    // FASE 0 (16): auto-sync HANYA jalan bila ada passphrase di memori sesi.
+    let Some(passphrase) = session_passphrase.filter(|p| !p.trim().is_empty()) else {
+      return;
+    };
+    if !cfg.auto_sync_enabled
+      || crate::sync_bundle::validate_sync_passphrase(&passphrase).is_err()
+    {
       return;
     }
     let req_cfg = crate::sync_bundle::CloudSyncRequestConfig::from_webdav_config(&cfg);
@@ -15827,7 +15948,7 @@ impl SessionManager {
         crate::sync_bundle::download_cloud_sync_bundle(app, &req_cfg).await
       {
         if let Ok(remote_payload) =
-          crate::sync_bundle::decrypt_sync_bundle(&encrypted_remote, &cfg.sync_passphrase)
+          crate::sync_bundle::decrypt_sync_bundle(&encrypted_remote, &passphrase)
         {
           if remote_payload.exported_at_ms > remote_ts_seen {
             remote_ts_seen = remote_payload.exported_at_ms;
@@ -15864,7 +15985,7 @@ impl SessionManager {
       }
     };
     let new_exported_at = payload.exported_at_ms;
-    let encrypted = match crate::sync_bundle::encrypt_sync_bundle(&payload, &cfg.sync_passphrase) {
+    let encrypted = match crate::sync_bundle::encrypt_sync_bundle(&payload, &passphrase) {
       Ok(b) => b,
       Err(err) => {
         self
@@ -21554,6 +21675,36 @@ impl SessionManager {
       }
     }
 
+    // FASE 0 (g): bila routing otomatis MATI dan pengguna tidak menyebut
+    // target eksplisit (@anggota / pilihan kanal), TOLAK, jangan kirim ke
+    // semua anggota dan jangan pilih akun lain diam-diam.
+    if !locked.store.settings.auto_route_on_quota_depleted
+      && explicit_targets.is_empty()
+      && parsed_channels.is_empty()
+    {
+      return Err("pilih anggota atau kanal dulu: routing otomatis sedang MATI (pengaturan Fase 0).".to_string());
+    }
+
+    // FASE 0 (g): target eksplisit yang kuota plan-nya habis tapi topup masih
+    // ada hanya boleh dipakai bila sakelar allow_paid_topup_fallback akun itu
+    // menyala. Tanpa sakelar, tolak dengan pesan jelas (jangan diam-diam
+    // memakai saldo berbayar). @semua sengaja tidak diperiksa di sini:
+    // itu pilihan siaran eksplisit pengguna, bukan routing otomatis.
+    for (k, alias) in &explicit_targets {
+      if let Some(acc) = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == k.provider_id && a.uuid == k.uuid)
+      {
+        if account_plan_depleted_with_topup(acc) && !acc.allow_paid_topup_fallback {
+          return Err(format!(
+            "akun {alias} kuota plan-nya habis; saldo berbayar (topup) hanya dipakai bila sakelar \"izinkan topup\" akun itu dinyalakan di pengaturan akun."
+          ));
+        }
+      }
+    }
+
     let explicit_providers: std::collections::HashSet<ProviderId> = explicit_targets
       .iter()
       .map(|(k, _)| k.provider_id.clone())
@@ -23452,9 +23603,28 @@ impl SessionManager {
             .await;
           return Some(None);
         }
-        // Mobile has no WebView fallback: remember the protocol failure
-        // reason so the mobile branch can show it instead of the generic
-        // "mobile only supports protocol-direct" message.
+        // Android saja: pesan ini akan dijalankan ulang lewat WebView member
+        // turn (execute_mobile_webview_member_turn) tanpa pemberitahuan
+        // lain, jadi beri tahu pengguna lewat event (FASE 0 (32)).
+        // Desktop/iOS tidak masuk sini: mereka menampilkan alasan lewat
+        // status Error di bawah (bukan peralihan diam-diam).
+        #[cfg(target_os = "android")]
+        {
+          // Clone: reason masih dipakai di bawah (Some(reason)), dan uuid
+          // masih dipakai pemanggil (in_flight_group_members); json! akan
+          // memindahkan nilai bila tidak di-clone.
+          let _ = app.emit(
+            "maam-protocol-fallback",
+            serde_json::json!({
+              "provider": member_key.provider_id.as_str(),
+              "uuid": member_key.uuid.clone(),
+              "reason": reason.clone(),
+              "at_ms": now_ms(),
+            }),
+          );
+        }
+        // Simpan alasan supaya cabang non-Android di bawah bisa menampilkan
+        // alasan asli, bukan pesan generik.
         *fallback_reason_out = Some(reason);
         self
           .update_group_message_state(
@@ -25920,6 +26090,7 @@ mod tests {
       lightweight_chat: false,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      allow_paid_topup_fallback: false,
     }
   }
 
@@ -26580,9 +26751,12 @@ mod tests {
       extra_used_percent: Some(30),
     });
     let eval_extra = evaluate_account_quota(&muse_using_extra);
-    assert!(!eval_extra.depleted);
-    assert_eq!(eval_extra.tier, 1);
-    assert_eq!(eval_extra.effective_used_pct, 30);
+    // FASE 0 (g): plan habis + topup tersedia sekarang DEPLETED (dulu tidak
+    // depleted, tier 1, 30 persen). Akun ini tidak boleh terpilih otomatis.
+    assert!(eval_extra.depleted);
+    assert!(!eval_extra.sticky_ok);
+    assert_eq!(eval_extra.tier, 4);
+    assert_eq!(eval_extra.effective_used_pct, 100);
 
     let mut hark_monthly_full = make_test_account(
       ProviderId::hark(),

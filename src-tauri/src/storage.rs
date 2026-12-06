@@ -1,4 +1,5 @@
 use crate::providers::ProviderId;
+use crate::store_crypto::{encrypt_store_json, DEK_LEN};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -8,7 +9,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-pub const STORE_VERSION: u32 = 2;
+pub const STORE_VERSION: u32 = 3;
 
 fn default_true() -> bool {
   true
@@ -63,18 +64,16 @@ pub struct WebDavConfig {
   pub slot_id: String,
   #[serde(default)]
   pub auto_sync_enabled: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_pull_on_startup: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_push_on_auth: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_pull_on_resume: bool,
   #[serde(default = "default_auto_push_interval_mins")]
   pub auto_push_interval_mins: u16,
   #[serde(default)]
   pub auto_include_proxy: bool,
-  #[serde(default)]
-  pub sync_passphrase: String,
   #[serde(default)]
   pub last_sync_at_ms: u64,
   #[serde(default)]
@@ -96,12 +95,11 @@ impl Default for WebDavConfig {
       gist_id: String::new(),
       slot_id: "default".to_string(),
       auto_sync_enabled: false,
-      auto_pull_on_startup: true,
-      auto_push_on_auth: true,
-      auto_pull_on_resume: true,
+      auto_pull_on_startup: false,
+      auto_push_on_auth: false,
+      auto_pull_on_resume: false,
       auto_push_interval_mins: default_auto_push_interval_mins(),
       auto_include_proxy: false,
-      sync_passphrase: String::new(),
       last_sync_at_ms: 0,
       last_remote_exported_at_ms: 0,
       last_sync_status: String::new(),
@@ -179,6 +177,35 @@ fn default_reply_sound_volume() -> u8 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AppLockSettings {
+  /// Kunci aplikasi aktif (PIN sudah dibuat).
+  #[serde(default)]
+  pub enabled: bool,
+  /// Biometric (sidik jari) diaktifkan sebagai pembuka.
+  #[serde(default)]
+  pub biometric_enabled: bool,
+  /// Jeda auto-lock setelah app ditinggal, detik. Tetap 30 di Fase 0.
+  /// Minimum 30, maksimum 300. Nilai di bawah 30 dibulatkan ke 30 saat baca.
+  #[serde(default = "default_app_lock_delay_secs")]
+  pub auto_lock_delay_secs: u16,
+}
+
+fn default_app_lock_delay_secs() -> u16 {
+  30
+}
+
+impl Default for AppLockSettings {
+  fn default() -> Self {
+    Self {
+      enabled: false,
+      biometric_enabled: false,
+      auto_lock_delay_secs: 30,
+    }
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
   #[serde(default = "default_true")]
   pub minimize_to_tray: bool,
@@ -209,9 +236,16 @@ pub struct AppSettings {
   #[serde(default)]
   pub notify_only_when_background: bool,
   #[serde(default)]
+  pub app_lock: AppLockSettings,
+  #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
   #[serde(default)]
   pub webdav: WebDavConfig,
+  /// Routing otomatis antar akun dalam kanal grup. Default false (MATI).
+  /// Bila false, pesan grup tanpa target eksplisit DITOLAK dengan pesan
+  /// meminta pengguna memilih anggota/kanal manual (audit g).
+  #[serde(default)]
+  pub auto_route_on_quota_depleted: bool,
 }
 
 impl Default for AppSettings {
@@ -231,8 +265,10 @@ impl Default for AppSettings {
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
+      app_lock: AppLockSettings::default(),
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
+      auto_route_on_quota_depleted: false,
     }
   }
 }
@@ -375,6 +411,11 @@ pub struct AccountRecord {
   pub cue_agents: Vec<CueAgentProfile>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub active_cue_agent_uid: Option<String>,
+  /// Bila true, akun ini BOLEH memakai saldo berbayar (topup) setelah kuota
+  /// plan habis, dan hanya bila pengguna memilih akun ini secara manual.
+  /// Default false. Tidak pernah dipakai oleh routing otomatis (audit g).
+  #[serde(default)]
+  pub allow_paid_topup_fallback: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -765,7 +806,7 @@ fn parse_key_or_legacy_muse(val: &Value) -> Option<AccountKey> {
   Some(AccountKey { provider_id, uuid })
 }
 
-fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> {
+fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool, Option<String>), String> {
   let obj = root
     .as_object()
     .ok_or_else(|| "accounts.json 根节点不是对象".to_string())?;
@@ -778,6 +819,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
 
   let mut dirty = file_version < STORE_VERSION;
   let is_legacy = dirty;
+  // FASE 0 (16): bila store lama masih membawa passphrase sync, kunci itu
+  // dibuang (tidak pernah ditulis lagi) dan pengguna diberi tahu sekali.
+  let mut legacy_passphrase_notice: Option<String> = None;
 
   let mut custom_providers = Vec::new();
   let mut valid_custom_ids = HashSet::new();
@@ -1051,6 +1095,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         lightweight_chat,
         cue_agents,
         active_cue_agent_uid,
+        allow_paid_topup_fallback: false,
       });
     }
   }
@@ -1254,12 +1299,22 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       {
         settings.webdav.auto_include_proxy = v;
       }
+      // FASE 0 (16): passphrase sync TIDAK BOLEH tersimpan di accounts.json.
+      // Field sudah dihapus dari struct, jadi kunci lama di JSON ini dibuang:
+      // jangan baca nilainya ke mana pun, paksa simpan ulang tanpa kunci itu,
+      // dan beri tahu pengguna sekali supaya memasukkan ulang saat sync.
       if let Some(v) = webdav_obj
         .get("syncPassphrase")
         .or_else(|| webdav_obj.get("sync_passphrase"))
         .and_then(|v| v.as_str())
       {
-        settings.webdav.sync_passphrase = v.to_string();
+        if !v.trim().is_empty() {
+          dirty = true;
+          legacy_passphrase_notice = Some(
+            "Passphrase sync lama sudah dihapus dari penyimpanan. Masukkan ulang saat sync berikutnya.".to_string(),
+          );
+          eprintln!("[migrate] passphrase sync lama dihapus dari accounts.json (Fase 0)");
+        }
       }
       if let Some(v) = webdav_obj
         .get("lastSyncAtMs")
@@ -1283,6 +1338,23 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         settings.webdav.last_sync_status = v.to_string();
       }
     }
+  }
+
+  // Fase 0 (fix c): migrasi satu kali untuk store format lama (version < 3).
+  // Dulu ketiga flag auto-sync default true, jadi store lama bisa berisi
+  // true dan mengunggah cookie otomatis tanpa konfirmasi. Paksa ketiganya
+  // mati sekali saja; setelah tersimpan ulang sebagai version 3, migrasi
+  // ini tidak jalan lagi sehingga pilihan eksplisit pengguna tetap dihormati.
+  if is_legacy
+    && (settings.webdav.auto_pull_on_startup
+      || settings.webdav.auto_push_on_auth
+      || settings.webdav.auto_pull_on_resume)
+  {
+    settings.webdav.auto_pull_on_startup = false;
+    settings.webdav.auto_push_on_auth = false;
+    settings.webdav.auto_pull_on_resume = false;
+    dirty = true;
+    eprintln!("[migrate] auto-sync dimatikan oleh migrasi Fase 0");
   }
 
   let mut external_agents = Vec::new();
@@ -1870,6 +1942,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       settings,
     },
     dirty,
+    legacy_passphrase_notice,
   ))
 }
 
@@ -1897,6 +1970,42 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   fs::rename(&tmp_path, path).map_err(|e| {
     let _ = fs::remove_file(&tmp_path);
     format!("原子替换 accounts.json 失败: {e}")
+  })
+}
+
+/// Simpan store sebagai file terenkripsi (`accounts.json.enc`, Fase 0 fix a).
+///
+/// Pola tulis sama persis dengan `save_store_atomic` (temp + fsync + rename
+/// atomik). Target path dihitung dari path store plaintext: `accounts.json`
+/// -> `accounts.json.enc`.
+///
+/// CATATAN: fungsi ini BELUM dipanggil siapa pun (wiring PENDING, Fase 1).
+/// Pemanggil `save_store_atomic` tetap menulis plaintext sampai alur DEK
+/// (plugin `getStoreDek`/`storeWrappedDek` + load path + migrasi) selesai
+/// dan lolos CI. Jangan ganti pemanggil lama sebelum wiring itu mendarat.
+pub fn save_store_atomic_encrypted(path: &Path, store: &AccountsStoreFile, dek: &[u8; DEK_LEN]) -> Result<(), String> {
+  let enc_path = path.with_extension("json.enc");
+  if let Some(parent) = enc_path.parent() {
+    fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+  }
+  let plaintext = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化配置失败: {e}"))?;
+  let enc_json = encrypt_store_json(dek, &plaintext)?;
+  let tmp_name = format!(".accounts.json.enc.tmp.{}", Uuid::new_v4().simple());
+  let tmp_path = enc_path.with_file_name(tmp_name);
+
+  {
+    let mut file = File::create(&tmp_path).map_err(|e| format!("创建临时配置文件失败: {e}"))?;
+    file
+      .write_all(enc_json.as_bytes())
+      .map_err(|e| format!("写入临时配置文件失败: {e}"))?;
+    file
+      .sync_all()
+      .map_err(|e| format!("同步临时配置文件失败: {e}"))?;
+  }
+
+  fs::rename(&tmp_path, &enc_path).map_err(|e| {
+    let _ = fs::remove_file(&tmp_path);
+    format!("原子替换 accounts.json.enc 失败: {e}")
   })
 }
 
@@ -1931,7 +2040,7 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
     }
   };
 
-  let (mut store, migrated) = match migrate_from_value(parsed) {
+  let (mut store, migrated, migration_notice) = match migrate_from_value(parsed) {
     Ok(res) => res,
     Err(reason) => {
       return LoadedAccountsStore {
@@ -1965,13 +2074,13 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
   LoadedAccountsStore {
     store,
     conflicts: Vec::new(),
-    startup_notice: None,
+    startup_notice: migration_notice,
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use super::migrate_from_value;
+  use super::{default_auto_push_interval_mins, migrate_from_value, WebDavConfig};
   use serde_json::json;
 
   #[test]
@@ -2007,7 +2116,7 @@ mod tests {
       ]
     });
 
-    let (store, _) = migrate_from_value(raw).expect("migrate should tolerate malformed proxyUrl");
+    let (store, _, _) = migrate_from_value(raw).expect("migrate should tolerate malformed proxyUrl");
     assert_eq!(store.accounts.len(), 4);
     assert_eq!(store.accounts[0].proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
     assert_eq!(store.accounts[1].proxy_url.as_deref(), Some("http://127.0.0.1:8888"));
@@ -2055,7 +2164,7 @@ mod tests {
       ]
     });
 
-    let (store, dirty) = migrate_from_value(raw).expect("custom provider store should migrate cleanly");
+    let (store, dirty, _) = migrate_from_value(raw).expect("custom provider store should migrate cleanly");
     assert!(dirty);
     assert_eq!(store.custom_providers.len(), 1);
     assert_eq!(store.custom_providers[0].id, "custom-abcd1234");
@@ -2125,7 +2234,7 @@ mod tests {
         }
       }
     });
-    let (store, _) = migrate_from_value(raw).expect("migrate topics/templates/webdav");
+    let (store, _, notice) = migrate_from_value(raw).expect("migrate topics/templates/webdav");
     assert_eq!(store.cue_direct_chats[0].active_topic_id.as_deref(), Some("t-cur"));
     assert_eq!(store.cue_direct_chats[0].archived_topics.len(), 1);
     assert_eq!(store.prompt_templates.len(), 1);
@@ -2134,7 +2243,33 @@ mod tests {
     assert!(!store.settings.webdav.auto_pull_on_startup);
     assert_eq!(store.settings.webdav.auto_push_interval_mins, 5);
     assert!(store.settings.webdav.auto_include_proxy);
-    assert_eq!(store.settings.webdav.sync_passphrase, "secret");
+    // FASE 0 (16): passphrase sync lama di JSON dibuang, bukan disimpan.
+    // Store hasil migrasi tidak lagi membawa kunci itu, dan pengguna
+    // diberitahu lewat startup notice supaya memasukkan ulang saat sync.
+    assert!(notice
+      .as_deref()
+      .is_some_and(|n| n.contains("Passphrase sync lama sudah dihapus")));
+    let reserialized = serde_json::to_value(&store).expect("serialize migrated store");
+    assert!(reserialized
+      .get("settings")
+      .and_then(|s| s.get("webdav"))
+      .and_then(|w| w.get("syncPassphrase"))
+      .is_none());
+    assert!(reserialized
+      .get("settings")
+      .and_then(|s| s.get("webdav"))
+      .and_then(|w| w.get("sync_passphrase"))
+      .is_none());
+  }
+
+  #[test]
+  fn cloud_sync_defaults_are_off() {
+    let cfg = WebDavConfig::default();
+    assert!(!cfg.auto_sync_enabled);
+    assert!(!cfg.auto_pull_on_startup);
+    assert!(!cfg.auto_push_on_auth);
+    assert!(!cfg.auto_pull_on_resume);
+    assert_eq!(cfg.auto_push_interval_mins, default_auto_push_interval_mins());
   }
 
   #[test]
@@ -2168,7 +2303,7 @@ mod tests {
       ]
     });
 
-    let (store, _) = migrate_from_value(raw).expect("migrate cookie expiry should succeed");
+    let (store, _, _) = migrate_from_value(raw).expect("migrate cookie expiry should succeed");
     assert_eq!(store.accounts.len(), 3);
     assert_eq!(store.accounts[0].cookie_expires_at_ms, Some(1_800_000_000_000));
     assert!(!store.accounts[0].cookie_session_only);
@@ -2248,7 +2383,7 @@ mod tests {
       ]
     });
 
-    let (store, dirty) = migrate_from_value(raw).expect("migrate groupChats should succeed");
+    let (store, dirty, _) = migrate_from_value(raw).expect("migrate groupChats should succeed");
     assert!(dirty);
     assert_eq!(store.group_chats.len(), 1);
     let g = &store.group_chats[0];
@@ -2340,7 +2475,7 @@ mod tests {
       ]
     });
 
-    let (store, dirty) = migrate_from_value(raw).expect("migrate hybrid store should succeed");
+    let (store, dirty, _) = migrate_from_value(raw).expect("migrate hybrid store should succeed");
     assert!(dirty);
     assert_eq!(store.external_agents.len(), 2);
     assert_eq!(store.external_agents[0].kind, ExternalAgentKind::OpenaiApi);
@@ -2356,7 +2491,7 @@ mod tests {
     assert_eq!(g.messages[0].hop_depth, 1);
 
     let reserialized = serde_json::to_value(&store).expect("serialize store");
-    let (roundtrip, dirty2) = migrate_from_value(reserialized).expect("roundtrip migrate");
+    let (roundtrip, dirty2, _) = migrate_from_value(reserialized).expect("roundtrip migrate");
     assert!(!dirty2);
     assert_eq!(roundtrip.external_agents, store.external_agents);
     assert_eq!(roundtrip.group_chats[0].workflow_mode, GroupWorkflowMode::Review);
@@ -2368,7 +2503,7 @@ mod tests {
       "accounts": [],
       "settings": { "minimizeToTray": false, "autoApprove": true }
     });
-    let (migrated_auto, _) = migrate_from_value(with_auto).expect("migrate settings with autoApprove");
+    let (migrated_auto, _, _) = migrate_from_value(with_auto).expect("migrate settings with autoApprove");
     assert!(!migrated_auto.settings.minimize_to_tray);
     assert!(migrated_auto.settings.auto_approve);
   }
@@ -2418,7 +2553,7 @@ mod tests {
       ]
     });
 
-    let (store, _) = migrate_from_value(raw).expect("migrate lightweight direct chats");
+    let (store, _, _) = migrate_from_value(raw).expect("migrate lightweight direct chats");
     assert!(!store.accounts[0].lightweight_chat);
     assert!(store.accounts[1].lightweight_chat);
     assert!(store.accounts[2].lightweight_chat);

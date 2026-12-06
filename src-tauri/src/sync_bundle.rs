@@ -28,9 +28,13 @@ pub const SYNC_BUNDLE_VERSION: u32 = 1;
 pub const PBKDF2_ITERATIONS: u32 = 120_000;
 pub const MAX_SYNC_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RELAY_BODY_BYTES: usize = 2 * 1024 * 1024;
+// TODO-RELAY-ADNA (D4 belum dijawab): relay default DIMATIKAN.
+// Isi MAAM_RELAY_URL saat build HANYA dengan URL Worker Cloudflare milik
+// Adna sendiri. Bila kosong, official_relay_url() mengembalikan None dan
+// sinkronisasi relay menolak jalan (bukan fallback ke relay orang lain).
 pub const OFFICIAL_RELAY_URL: &str = match option_env!("MAAM_RELAY_URL") {
   Some(v) => v,
-  None => "https://sync.ldjx7.qzz.io",
+  None => "",
 };
 type _HmacCheck = Hmac<Sha256>;
 
@@ -163,19 +167,70 @@ pub struct LanServerStarted {
   pub cancel_tx: oneshot::Sender<()>,
 }
 
+pub const MIN_SYNC_PASSPHRASE_LEN: usize = 12;
+
+const WEAK_SYNC_PASSPHRASES: &[&str] = &[
+  "password", "password123", "123456789012", "12345678", "qwerty123456",
+  "musetalk", "muse-talk", "muse123456", "1234567890", "abcdefghijkl",
+  "admin123456", "letmein123456",
+];
+
 pub fn validate_sync_passphrase(raw: &str) -> Result<String, String> {
   let trimmed = raw.trim();
-  if trimmed.chars().count() < 4 {
-    return Err("同步口令至少需要 4 个字符".to_string());
+  if trimmed.chars().count() < MIN_SYNC_PASSPHRASE_LEN {
+    return Err(format!(
+      "同步口令至少需要 {MIN_SYNC_PASSPHRASE_LEN} 个字符（makin panjang makin aman, disarankan 16+ karakter campuran huruf, angka, dan simbol）"
+    ));
   }
   if trimmed.len() > 256 {
     return Err("同步口令长度不能超过 256 字节".to_string());
   }
+  let lower = trimmed.to_ascii_lowercase();
+  if WEAK_SYNC_PASSPHRASES.contains(&lower.as_str()) {
+    return Err("同步口令太 umum dan mudah ditebak, pakai passphrase lain".to_string());
+  }
+  // Tolak passphrase yang hanya satu jenis karakter (mis. semua angka).
+  let kinds = [
+    trimmed.chars().any(|c| c.is_ascii_lowercase()),
+    trimmed.chars().any(|c| c.is_ascii_uppercase()),
+    trimmed.chars().any(|c| c.is_ascii_digit()),
+    trimmed.chars().any(|c| !c.is_alphanumeric()),
+  ]
+  .iter()
+  .filter(|b| **b)
+  .count();
+  if kinds < 2 {
+    return Err("同步口令 harus memakai minimal 2 jenis karakter (huruf besar, huruf kecil, angka, atau simbol)".to_string());
+  }
   Ok(trimmed.to_string())
+}
+
+/// FASE 0 (10): validasi khusus berbagi LAN. PIN 6 digit angka (dibuat
+/// otomatis, berlaku 3 menit, maks 3 unduhan, LAN saja) TIDAK diubah:
+/// PIN itu token unduhan, bukan passphrase enkripsi .maam. Selain PIN,
+/// berlaku aturan passphrase ketat yang sama (12+ karakter campuran).
+pub fn validate_lan_share_passphrase(raw: &str) -> Result<String, String> {
+  let trimmed = raw.trim();
+  if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+    return Ok(trimmed.to_string());
+  }
+  validate_sync_passphrase(raw)
 }
 
 pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Result<String, String> {
   let pass = validate_sync_passphrase(passphrase)?;
+  encrypt_sync_bundle_inner(payload, &pass)
+}
+
+/// FASE 0 (10): enkripsi untuk berbagi LAN (PIN 6 digit diizinkan, lihat
+/// validate_lan_share_passphrase). Hanya dipakai jalur LAN yang masa
+/// berlakunya 3 menit dan maks 3 unduhan.
+pub fn encrypt_sync_bundle_lan(payload: &SyncBundlePayload, passphrase: &str) -> Result<String, String> {
+  let pass = validate_lan_share_passphrase(passphrase)?;
+  encrypt_sync_bundle_inner(payload, &pass)
+}
+
+fn encrypt_sync_bundle_inner(payload: &SyncBundlePayload, pass: &str) -> Result<String, String> {
   let plaintext = serde_json::to_vec(payload).map_err(|e| format!("序列化同步数据失败: {e}"))?;
 
   let mut salt = [0u8; 16];
@@ -210,7 +265,23 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
 }
 
 pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBundlePayload, String> {
+  // FASE 0 (10): file .maam LAMA dengan passphrase pendek tetap ditolak,
+  // tapi dengan pesan jalan keluar yang jelas, bukan pesan generik.
+  if passphrase.trim().chars().count() < MIN_SYNC_PASSPHRASE_LEN {
+    return Err("File backup ini memakai passphrase lama yang pendek (di bawah 12 karakter). Buat backup baru dari perangkat asal dengan passphrase 12+ karakter, lalu impor lagi.".to_string());
+  }
   let pass = validate_sync_passphrase(passphrase)?;
+  decrypt_sync_bundle_inner(bundle_json, &pass)
+}
+
+/// FASE 0 (10): dekripsi untuk tarik LAN (PIN 6 digit diizinkan, lihat
+/// validate_lan_share_passphrase). Hanya dipakai jalur LAN.
+pub fn decrypt_sync_bundle_lan(bundle_json: &str, passphrase: &str) -> Result<SyncBundlePayload, String> {
+  let pass = validate_lan_share_passphrase(passphrase)?;
+  decrypt_sync_bundle_inner(bundle_json, &pass)
+}
+
+fn decrypt_sync_bundle_inner(bundle_json: &str, pass: &str) -> Result<SyncBundlePayload, String> {
   let trimmed = bundle_json.trim();
   if trimmed.is_empty() {
     return Err("同步备份内容不能为空".to_string());
@@ -505,7 +576,9 @@ pub fn parse_lan_target(
     return Err("同步端口号无效".to_string());
   }
 
-  let pass = validate_sync_passphrase(&pass_str)?;
+  // FASE 0 (10): PIN LAN 6 digit memakai validate_lan_share_passphrase
+  // (token unduhan, bukan passphrase .maam), bukan validator ketat 12+.
+  let pass = validate_lan_share_passphrase(&pass_str)?;
   Ok((ip, port, pass))
 }
 
@@ -682,11 +755,12 @@ pub fn official_relay_url() -> Option<String> {
 
 pub fn normalize_relay_base_url(raw: &str) -> Result<String, String> {
   let candidate = raw.trim();
-  let effective = if candidate.is_empty() {
-    OFFICIAL_RELAY_URL.trim()
-  } else {
-    candidate
-  };
+  if candidate.is_empty() {
+    // TODO-RELAY-ADNA: relay belum disiapkan. Jangan fallback ke relay
+    // siapa pun. Pengguna harus mengisi URL Worker milik sendiri dulu.
+    return Err("alamat relay belum disiapkan (TODO-RELAY-ADNA). Isi URL Cloudflare Worker milik sendiri di pengaturan, atau pakai sinkronisasi LAN saja.".to_string());
+  }
+  let effective = candidate;
   if effective.is_empty() {
     return Err("请先填写 Cloudflare Worker 中转地址（https://...）".to_string());
   }
@@ -1076,23 +1150,22 @@ pub struct CloudSyncSharePayload {
   pub gist_id: String,
   #[serde(default)]
   pub slot_id: String,
+  // HANYA di memori selama satu permintaan sync (dibangun dari input
+  // pengguna, bukan dari store). Jangan pernah menulis struct ini ke
+  // accounts.json atau ke log. (audit 16)
   pub sync_passphrase: String,
-  #[serde(default = "default_true_flag")]
+  #[serde(default)]
   pub auto_sync_enabled: bool,
-  #[serde(default = "default_true_flag")]
+  #[serde(default)]
   pub auto_pull_on_startup: bool,
-  #[serde(default = "default_true_flag")]
+  #[serde(default)]
   pub auto_push_on_auth: bool,
-  #[serde(default = "default_true_flag")]
+  #[serde(default)]
   pub auto_pull_on_resume: bool,
   #[serde(default = "default_interval_flag")]
   pub auto_push_interval_mins: u16,
   #[serde(default)]
   pub auto_include_proxy: bool,
-}
-
-fn default_true_flag() -> bool {
-  true
 }
 
 fn default_interval_flag() -> u16 {
@@ -2161,6 +2234,7 @@ mod tests {
         lightweight_chat: false,
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        allow_paid_topup_fallback: false,
       }],
       account_cookies: cookies,
       dot_oauth_credentials: BTreeMap::new(),
@@ -2171,16 +2245,33 @@ mod tests {
       prompt_templates: Vec::new(),
     };
 
-    let encrypted = encrypt_sync_bundle(&payload, "pass1234").expect("encrypt ok");
-    let err = decrypt_sync_bundle(&encrypted, "wrong999").unwrap_err();
+    // FASE 0 (10): passphrase tes harus 12+ karakter campuran (dulu "pass1234").
+    let encrypted = encrypt_sync_bundle(&payload, "Passphrase-2026!").expect("encrypt ok");
+    let err = decrypt_sync_bundle(&encrypted, "Wrongpass-2026!").unwrap_err();
     assert!(err.contains("口令错误"));
-    let dec = decrypt_sync_bundle(&encrypted, "pass1234").expect("decrypt ok");
+    let dec = decrypt_sync_bundle(&encrypted, "Passphrase-2026!").expect("decrypt ok");
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");
     assert_eq!(
       dec.account_cookies["muse:11111111-1111-4111-8111-111111111111"][0].value,
       "secret-val"
     );
+  }
+
+  // FASE 0 (10): minimum 12, daftar lemah + satu jenis karakter ditolak,
+  // PIN LAN 6 digit tetap diterima lewat validator LAN.
+  #[test]
+  fn validate_sync_passphrase_rejects_short_weak_and_single_kind() {
+    assert!(validate_sync_passphrase("Abcdef-2026").is_err()); // 11 karakter
+    assert!(validate_sync_passphrase("Abcdefg-20261").is_ok()); // 13 karakter campuran
+    assert!(validate_sync_passphrase("qwerty123456").is_err()); // daftar lemah
+    assert!(validate_sync_passphrase("letmein123456").is_err()); // daftar lemah
+    assert!(validate_sync_passphrase("123456789012").is_err()); // satu jenis + daftar lemah
+    assert!(validate_sync_passphrase("abcdefghijklm").is_err()); // satu jenis karakter
+    assert!(validate_sync_passphrase("AAAAAAAAAAAA").is_err()); // satu jenis karakter
+    assert!(validate_lan_share_passphrase("123456").is_ok()); // PIN LAN tetap boleh
+    assert!(validate_lan_share_passphrase("12345").is_err()); // bukan PIN, terlalu pendek
+    assert!(validate_lan_share_passphrase("Abcdefg-20261").is_ok());
   }
 
   #[test]
@@ -2217,7 +2308,7 @@ mod tests {
     assert!(normalize_cloudflare_slot_target("https://sync.example.workers.dev", "bad/slot", "12345678").is_err());
 
     assert_eq!(
-      normalize_github_gist_id("https://gist.github.com/ldjx7/0123456789abcdef0123456789abcdef")
+      normalize_github_gist_id("https://gist.github.com/agestif/0123456789abcdef0123456789abcdef")
         .unwrap()
         .as_deref(),
       Some("0123456789abcdef0123456789abcdef")
@@ -2271,6 +2362,9 @@ mod tests {
       auth_token: "slot-token-9988".to_string(),
       gist_id: String::new(),
       slot_id: "mac-mini".to_string(),
+      // FASE 0 (16): ini struct request di memori (bukan store). Passphrase
+      // di sini hanya hidup selama satu permintaan sync; jangan pernah
+      // menyalin pola ini ke WebDavConfig/store.
       sync_passphrase: "my-e2ee-passphrase".to_string(),
       auto_sync_enabled: true,
       auto_pull_on_startup: true,

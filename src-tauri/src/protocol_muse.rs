@@ -1135,7 +1135,16 @@ impl MuseNoiseConn {
     {
       Ok((status, val)) if (200..300).contains(&status) => val,
       Ok((status, val)) => {
-        eprintln!("[muse-approval] GET /approvals HTTP {}: {}", status, val);
+        // FASE 0 (i): jangan log isi JSON approval (bisa membawa metadata
+        // sesi). Hanya kode status + jumlah approval yang menunggu.
+        let pending = val
+          .get("pending_approvals")
+          .or_else(|| val.get("pending"))
+          .or_else(|| val.get("approvals"))
+          .and_then(|v| v.as_array())
+          .map(|a| a.len())
+          .unwrap_or(0);
+        eprintln!("[muse-approval] GET /approvals HTTP {} pending={}", status, pending);
         return None;
       }
       Err(err) => {

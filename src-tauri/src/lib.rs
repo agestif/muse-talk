@@ -1,3 +1,4 @@
+mod app_lock;
 mod group_transport;
 mod platform;
 mod protocol_client;
@@ -12,6 +13,7 @@ mod session_manager;
 mod singbox_sidecar;
 mod site_adapters;
 mod storage;
+mod store_crypto;
 mod sync_bundle;
 mod updater;
 
@@ -119,6 +121,7 @@ async fn rename_account(
 async fn copy_account_cookie(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   provider_id: String,
   uuid: String,
@@ -126,6 +129,7 @@ async fn copy_account_cookie(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以复制 Cookie".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr.copy_account_cookie(&app, &provider_id, &uuid).await
 }
 
@@ -133,6 +137,7 @@ async fn copy_account_cookie(
 async fn import_account_cookies(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   provider_id: String,
   uuid: String,
@@ -141,6 +146,7 @@ async fn import_account_cookies(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以导入 Cookie".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr
     .import_account_cookies(&app, &provider_id, &uuid, &raw_cookies)
     .await
@@ -452,6 +458,23 @@ async fn clear_cue_direct_chat(
     return Err("仅账号管理页可以开启 Cue 新对话".to_string());
   }
   mgr.clear_cue_direct_chat(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn set_account_allow_paid_topup_fallback(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  enabled: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以切换账号 topup 许可".to_string());
+  }
+  mgr
+    .set_account_allow_paid_topup_fallback(&app, &provider_id, &uuid, enabled)
+    .await
 }
 
 #[tauri::command]
@@ -971,6 +994,7 @@ async fn update_app_settings(
   reply_sound_custom_data_url: Option<String>,
   clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
+  auto_route_on_quota_depleted: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以修改应用设置".to_string());
@@ -993,6 +1017,7 @@ async fn update_app_settings(
       reply_sound_custom_data_url,
       clear_reply_sound_custom,
       notify_only_when_background,
+      auto_route_on_quota_depleted,
     )
     .await
 }
@@ -1009,6 +1034,33 @@ async fn test_reply_notification(
     return Err("仅账号管理页可以测试通知".to_string());
   }
   mgr.test_reply_notification(&app, enable_popup, enable_sound).await
+}
+
+// Fix h Hunk 2: minta izin runtime POST_NOTIFICATIONS saat toggle notifikasi
+// dinyalakan (Android 13+). Memakai jalur plugin notifikasi yang sama dengan
+// send_system_notification (permission_state + request_permission), bukan
+// command Kotlin baru, supaya hanya ada satu jalur permintaan izin.
+// Mengembalikan "granted" | "denied" | "prompt"; frontend menampilkan pesan
+// bila "denied". Di desktop/iOS, plugin mengembalikan Granted tanpa dialog.
+#[tauri::command]
+async fn request_notification_permission(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<String, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以请求通知权限".to_string());
+  }
+  use tauri_plugin_notification::{NotificationExt, PermissionState};
+  let notif = app.notification();
+  let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);
+  if matches!(perm, PermissionState::Prompt | PermissionState::PromptWithRationale) {
+    perm = notif.request_permission().unwrap_or(PermissionState::Denied);
+  }
+  Ok(match perm {
+    PermissionState::Granted => "granted".to_string(),
+    PermissionState::Denied => "denied".to_string(),
+    _ => "prompt".to_string(),
+  })
 }
 
 #[tauri::command]
@@ -1232,6 +1284,7 @@ async fn update_webdav_auto_sync(
 async fn export_sync_bundle(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   passphrase: String,
   include_proxy: Option<bool>,
@@ -1240,6 +1293,7 @@ async fn export_sync_bundle(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以导出同步备份".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr
     .export_sync_bundle(
       &app,
@@ -1254,6 +1308,7 @@ async fn export_sync_bundle(
 async fn import_sync_bundle(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   bundle_json: String,
   passphrase: String,
@@ -1262,6 +1317,7 @@ async fn import_sync_bundle(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以导入同步备份".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr
     .import_sync_bundle(&app, bundle_json, passphrase, include_proxy.unwrap_or(false))
     .await
@@ -1271,6 +1327,7 @@ async fn import_sync_bundle(
 async fn start_lan_sync_share(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   passphrase: Option<String>,
   include_proxy: Option<bool>,
@@ -1279,6 +1336,7 @@ async fn start_lan_sync_share(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以开启局域网同步".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr
     .start_lan_sync_share(
       &app,
@@ -1293,6 +1351,7 @@ async fn start_lan_sync_share(
 async fn start_relay_sync_share(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  state_lock: State<'_, Arc<app_lock::AppLockState>>,
   webview: tauri::Webview,
   relay_url: Option<String>,
   include_proxy: Option<bool>,
@@ -1301,6 +1360,7 @@ async fn start_relay_sync_share(
   if webview.label() != "manager" {
     return Err("仅账号管理页可以开启加密中转同步".to_string());
   }
+  state_lock.require_unlocked()?;
   mgr
     .start_relay_sync_share(
       &app,
@@ -1807,24 +1867,24 @@ fn resolve_default_app_data_dir() -> Option<std::path::PathBuf> {
       std::path::PathBuf::from(home)
         .join("Library")
         .join("Application Support")
-        .join("com.ldjx.accountmanager")
+        .join("com.agestif.musetalk")
     });
   }
   #[cfg(windows)]
   {
     return std::env::var_os("APPDATA")
-      .map(|appdata| std::path::PathBuf::from(appdata).join("com.ldjx.accountmanager"));
+      .map(|appdata| std::path::PathBuf::from(appdata).join("com.agestif.musetalk"));
   }
   #[cfg(all(not(target_os = "macos"), not(windows)))]
   {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-      return Some(std::path::PathBuf::from(xdg).join("com.ldjx.accountmanager"));
+      return Some(std::path::PathBuf::from(xdg).join("com.agestif.musetalk"));
     }
     std::env::var_os("HOME").map(|home| {
       std::path::PathBuf::from(home)
         .join(".local")
         .join("share")
-        .join("com.ldjx.accountmanager")
+        .join("com.agestif.musetalk")
     })
   }
 }
@@ -1882,11 +1942,27 @@ pub fn run() {
   #[cfg(mobile)]
   let builder = builder.plugin(platform::mobile::init());
 
+  #[cfg(target_os = "android")]
+  let builder = builder.plugin(tauri_plugin_app_lock::init());
+
   builder
     .setup(|app| {
       let app_data_dir = app.path().app_data_dir()?;
-      let session_mgr = Arc::new(SessionManager::new(app_data_dir));
+      let session_mgr = Arc::new(SessionManager::new(app_data_dir.clone()));
       app.manage(Arc::clone(&session_mgr));
+
+      // Kunci aplikasi (Fase 0.7): state hanya di memori, cold start terkunci
+      // bila PIN sudah dibuat. refresh_from_store bertanya ke plugin Kotlin
+      // (Android) atau cek file app-lock.json (desktop, TODO F0-L4).
+      let lock_state = Arc::new(app_lock::AppLockState::new(app_data_dir));
+      app.manage(Arc::clone(&lock_state));
+      {
+        let app_for_lock = app.handle().clone();
+        let lock_for_boot = Arc::clone(&lock_state);
+        tauri::async_runtime::spawn(async move {
+          lock_for_boot.refresh_from_store(&app_for_lock).await;
+        });
+      }
 
       #[cfg(desktop)]
       {
@@ -1964,6 +2040,7 @@ pub fn run() {
 
         let app_for_resize = app.handle().clone();
         let mgr_for_resize = Arc::clone(&session_mgr);
+        let lock_for_resize = Arc::clone(&lock_state);
         main_window.on_window_event(move |event| match event {
           tauri::WindowEvent::Resized(_)
           | tauri::WindowEvent::Moved(_)
@@ -1976,6 +2053,11 @@ pub fn run() {
           }
           tauri::WindowEvent::Focused(focused) => {
             mgr_for_resize.set_main_window_focused(*focused);
+            if *focused {
+              lock_for_resize.note_foregrounded();
+            } else {
+              lock_for_resize.note_backgrounded();
+            }
             if *focused {
               let app_inner = app_for_resize.clone();
               let mgr_inner = Arc::clone(&mgr_for_resize);
@@ -2011,9 +2093,22 @@ pub fn run() {
         let _ = mobile_wv.set_zoom(session_mgr.ui_zoom_factor());
         let app_for_mobile = app.handle().clone();
         let mgr_for_mobile = Arc::clone(&session_mgr);
+        let lock_for_mobile = Arc::clone(&lock_state);
         mobile_wv.on_window_event(move |event| {
-          if let tauri::WindowEvent::Focused(true) = event {
-            mgr_for_mobile.trigger_cloud_pull_on_resume(&app_for_mobile, 60_000);
+          match event {
+            tauri::WindowEvent::Focused(true) => {
+              // Bila sudah ditinggal >= 30 detik, note_foregrounded mengunci.
+              // JANGAN pull cloud di sini bila hasil akhirnya terkunci: pull
+              // membawa cookie akun selagi layar kunci tampil.
+              let locked = lock_for_mobile.note_foregrounded();
+              if !locked {
+                mgr_for_mobile.trigger_cloud_pull_on_resume(&app_for_mobile, 60_000);
+              }
+            }
+            tauri::WindowEvent::Focused(false) => {
+              lock_for_mobile.note_backgrounded();
+            }
+            _ => {}
           }
         });
       }
@@ -2099,6 +2194,7 @@ pub fn run() {
       send_cue_direct_message,
       clear_cue_direct_chat,
       set_account_lightweight_chat,
+      set_account_allow_paid_topup_fallback,
       send_direct_message,
       resolve_direct_approval,
       clear_direct_chat,
@@ -2122,9 +2218,24 @@ pub fn run() {
       open_official_site,
       resolve_uuid_conflict,
       dismiss_notice,
+      app_lock::app_lock_status,
+      app_lock::app_lock_setup_pin,
+      app_lock::app_lock_verify_pin,
+      app_lock::app_lock_change_pin,
+      app_lock::app_lock_reset_pin_after_biometric,
+      app_lock::app_lock_biometric_status,
+      app_lock::app_lock_prompt_biometric,
+      app_lock::app_lock_set_biometric_enabled,
+      app_lock::app_lock_lock_now,
+      app_lock::app_lock_set_secure_flag,
+      app_lock::app_lock_note_backgrounded,
+      app_lock::app_lock_note_foregrounded,
+      app_lock::app_lock_set_enabled,
+      app_lock::app_lock_reset_forgot_pin,
       trigger_quota_sync,
       update_app_settings,
       test_reply_notification,
+      request_notification_permission,
       switch_direct_chat_topic,
       delete_direct_chat_topic,
       save_prompt_template,
@@ -2191,7 +2302,20 @@ pub fn run() {
         }
       }
       #[cfg(mobile)]
+      if let tauri::RunEvent::Paused = event {
+        if let Some(lock) = app_handle.try_state::<Arc<app_lock::AppLockState>>() {
+          lock.note_backgrounded();
+        }
+      }
+      #[cfg(mobile)]
       if let tauri::RunEvent::Resumed = event {
+        if let Some(lock) = app_handle.try_state::<Arc<app_lock::AppLockState>>() {
+          let locked = lock.note_foregrounded();
+          if locked {
+            // Jangan pull cloud selagi terkunci. Kembalikan tanpa pull.
+            return;
+          }
+        }
         if let Some(mgr) = app_handle.try_state::<Arc<SessionManager>>() {
           mgr.trigger_cloud_pull_on_resume(app_handle, 60_000);
         }

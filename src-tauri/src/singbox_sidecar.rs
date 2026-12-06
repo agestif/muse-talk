@@ -1186,7 +1186,7 @@ async fn fetch_via_system_curl(url: &str) -> Result<Vec<SubscriptionNode>, Strin
     let mut cmd = std::process::Command::new("curl");
     cmd
       .args([
-        "-sSLk",
+        "-sSL",
         "--compressed",
         "--max-time",
         "25",
@@ -1229,16 +1229,22 @@ pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNo
     return Err("请输入订阅链接或节点分享内容".to_string());
   }
   if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    // FASE 0 (20): fail closed. Dulu ada tangga retry diam-diam yang
+    // mematikan verifikasi sertifikat (fetch_via_reqwest dengan
+    // accept_invalid_certs=true, lalu curl -k): langganan dari server
+    // dengan sertifikat palsu/rusak tetap diterima tanpa pengguna tahu.
+    // Sekarang hanya ada dua percobaan KETAT: reqwest (TLS penuh) lalu
+    // curl sistem (juga TLS penuh, tanpa -k, hanya sebagai jalur jaringan
+    // alternatif). Bila keduanya gagal, kembalikan error pertama supaya
+    // pengguna tahu unduhan gagal, bukan diam-diam memakai jalur tidak aman.
+    // TIDAK ADA flag pengguna untuk mematikan verifikasi di jalur ini
+    // (parameter accept_invalid_certs di send_subscription_get hanya
+    // dipakai dengan false); bila suatu hari dibutuhkan opt-in eksplisit,
+    // tambahkan pengaturan + peringatan di UI, bukan retry diam-diam.
     let first_err = match fetch_via_reqwest(trimmed, false, false).await {
       Ok(nodes) => return Ok(nodes),
       Err(err) => err,
     };
-    if let Ok(nodes) = fetch_via_reqwest(trimmed, true, false).await {
-      return Ok(nodes);
-    }
-    if let Ok(nodes) = fetch_via_reqwest(trimmed, true, true).await {
-      return Ok(nodes);
-    }
     #[cfg(desktop)]
     {
       if let Ok(nodes) = fetch_via_system_curl(trimmed).await {

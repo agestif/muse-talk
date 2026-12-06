@@ -404,12 +404,14 @@ pub async fn check_session(
     None
   };
   if trace {
-    eprintln!("[cue-trace] UserInfo={data}");
+    // FASE 0 (i): trace hanya mencatat ADA tidaknya data + panjangnya,
+    // bukan isinya (UserInfo bisa membawa identitas/email).
+    eprintln!("[cue-trace] UserInfo present={} len={}", !data.is_null(), data.to_string().len());
     if let Some(ref cv) = credits_val {
-      eprintln!("[cue-trace] GetAvailableCredits={cv}");
+      eprintln!("[cue-trace] GetAvailableCredits present=true");
     }
     if let Some(ref fq) = free_quota_val {
-      eprintln!("[cue-trace] GetFreeQuota={fq}");
+      eprintln!("[cue-trace] GetFreeQuota present=true");
     }
   }
 
@@ -1506,7 +1508,10 @@ pub async fn send_and_stream_reply_with_meta(
       Ok(Some(Ok(Message::Text(t)))) => {
         last_activity = Instant::now();
         if trace {
-          eprintln!("[cue-trace] ws-in: {}", &t[..t.len().min(500)]);
+          // FASE 0 (i): jangan log isi frame WebSocket (bisa membawa pesan
+          // atau token sesi). Hanya panjang + jenis event.
+          let kind = t.split('"').nth(3).unwrap_or("?");
+          eprintln!("[cue-trace] ws-in len={} kind={}", t.len(), kind);
         }
         if t == "2" {
           let _ = ws.send(Message::Text("3".into())).await;
