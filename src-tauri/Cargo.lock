@@ -2919,6 +2919,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-account-session",
+ "tauri-plugin-app-lock",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-runtime",
@@ -5083,6 +5084,17 @@ dependencies = [
 name = "tauri-plugin-account-session"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-app-lock"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "tauri",
