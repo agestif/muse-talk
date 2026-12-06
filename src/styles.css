@@ -2534,6 +2534,14 @@ body,
   color: #dc2626;
 }
 
+.modal-hint.warn-hint {
+  color: #d97706;
+}
+
+.modal-hint.ok-hint {
+  color: #16a34a;
+}
+
 :root[data-theme="dark"] {
   color-scheme: dark;
   --rail-bg: #111622;

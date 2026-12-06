@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import "./app-lock.css";
+import { initAppLock } from "./app-lock";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
@@ -74,6 +76,7 @@ type AccountDraft = {
   proxyTestResult?: ProxyTestResult | null;
   confirmClear?: boolean;
   lightweightChat?: boolean;
+  allowPaidTopupFallback?: boolean;
 };
 
 const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
@@ -179,6 +182,90 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
+function isHttpPublicProxy(value: string): boolean {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed.startsWith("http://")) return false;
+  let host = "";
+  try {
+    host = new URL(trimmed).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return false;
+  if (host.startsWith("10.") || host.startsWith("192.168.")) return false;
+  if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host)) return false;
+  return true;
+}
+
+function proxyHttpWarningHtml(value: string): string {
+  if (!isHttpPublicProxy(value)) return "";
+  return `<div id="proxy-http-warning" class="modal-hint">${tHtml("Proxy HTTP tanpa TLS: username dan password proxy bisa dibaca di jaringan. Pakai https:// atau socks5 bila penyedia proxy mendukungnya.")}</div>`;
+}
+
+function syncProxyHttpWarning(value: string): void {
+  document.querySelector("#proxy-http-warning")?.remove();
+  const row = document.querySelector("#modal-proxy-input")?.closest(".proxy-input-row");
+  const html = proxyHttpWarningHtml(value);
+  if (row && html) {
+    row.insertAdjacentHTML("afterend", html);
+  }
+}
+
+// FASE 0 (10): indikator kekuatan passphrase .maam/cloud (frontend saja,
+// tanpa mengirim passphrase ke mana pun; keputusan akhir tetap di Rust).
+const WEAK_SYNC_PASSPHRASES = new Set([
+  "password", "password123", "123456789012", "12345678", "qwerty123456",
+  "musetalk", "muse-talk", "muse123456", "1234567890", "abcdefghijkl",
+  "admin123456", "letmein123456",
+]);
+
+function syncPassphraseKinds(pass: string): number {
+  let kinds = 0;
+  if (/[a-z]/.test(pass)) kinds += 1;
+  if (/[A-Z]/.test(pass)) kinds += 1;
+  if (/[0-9]/.test(pass)) kinds += 1;
+  if (/[^A-Za-z0-9]/.test(pass)) kinds += 1;
+  return kinds;
+}
+
+type SyncPassphraseLevel = "empty" | "weak" | "ok" | "strong";
+
+function syncPassphraseStrength(pass: string): { level: SyncPassphraseLevel; message: string } {
+  const trimmed = pass.trim();
+  if (!trimmed) return { level: "empty", message: "" };
+  if (WEAK_SYNC_PASSPHRASES.has(trimmed.toLowerCase())) {
+    return { level: "weak", message: "Terlalu umum, mudah ditebak." };
+  }
+  const kinds = syncPassphraseKinds(trimmed);
+  if (trimmed.length < 12) return { level: "weak", message: "Terlalu pendek, minimal 12 karakter." };
+  if (kinds < 2) {
+    return { level: "weak", message: "Pakai minimal 2 jenis karakter (huruf besar, huruf kecil, angka, atau simbol)." };
+  }
+  if (trimmed.length >= 16 && kinds >= 3) return { level: "strong", message: "Kuat." };
+  return { level: "ok", message: "Cukup, tetapi lebih aman bila 16+ karakter campuran." };
+}
+
+function syncPassphraseOk(pass: string): boolean {
+  const level = syncPassphraseStrength(pass).level;
+  return level === "ok" || level === "strong";
+}
+
+function syncPassphraseStrengthHtml(pass: string): string {
+  const s = syncPassphraseStrength(pass);
+  if (s.level === "empty") return "";
+  const tone = s.level === "strong" ? "ok-hint" : s.level === "ok" ? "warn-hint" : "error-hint";
+  return `<div class="modal-hint sync-pass-strength ${tone}">${escapeHtml(s.message)}</div>`;
+}
+
+function refreshSyncPassphraseStrength(holderId: string, buttonId: string | null, pass: string): void {
+  const holder = document.querySelector(`#${holderId}`);
+  if (holder) holder.innerHTML = syncPassphraseStrengthHtml(pass);
+  if (buttonId) {
+    const btn = document.querySelector<HTMLButtonElement>(`#${buttonId}`);
+    if (btn) btn.disabled = !syncPassphraseOk(pass);
+  }
+}
+
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
@@ -257,6 +344,7 @@ type ModalMode =
       minimizeToTray: boolean;
       globalShortcut: string;
       autoApprove: boolean;
+      autoRouteOnQuotaDepleted: boolean;
       isolateSameProxyKeepAlive: boolean;
       silentSyncIntervalMins: number;
       enableProtocolTransport: boolean;
@@ -2095,7 +2183,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           <span>${updateState.result?.hasUpdate ? t("新版") : t("更新")}</span>
           ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
         </button>
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1134249277")}" type="button">
+        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群")}" type="button">
           ${ICON_COMMUNITY}
           <span>${tHtml("交流群")}</span>
         </button>
@@ -4372,21 +4460,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "community") {
     const info = modal.data;
-    const qqQrSrc = info?.qrDataUrl || "/community-qr.jpg";
-    const wechatQrSrc = info?.wechatQrDataUrl || "/community-wechat-qr.jpg";
-    const groupNumber = info?.wechatId || "1134249277";
-    const telegramUrl = info?.telegramUrl || "https://t.me/+MvesIGdQFGxiODk9";
+    // FASE 0 (06): tidak ada lagi fallback ke file JPG komunitas lama
+    // (kedua file dihapus). Bila tidak ada URL QR, slot menampilkan
+    // teks placeholder, bukan gambar rusak.
+    const qqQrSrc = info?.qrDataUrl || "";
+    const wechatQrSrc = info?.wechatQrDataUrl || "";
+    const groupNumber = info?.wechatId || "";
+    const telegramUrl = info?.telegramUrl || "";
     const qrBody = modal.loading
       ? `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在获取最新交流群二维码…")}</span></div>`
       : `
         <div class="community-qr-grid">
           <div class="community-qr-item">
             <div class="community-qr-label">${tHtml("QQ 交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("QQ交流群二维码")}" class="community-qr-img" /></div>
+            <div class="community-qr-frame">${qqQrSrc ? `<img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("QQ交流群二维码")}" class="community-qr-img" />` : `<span>${tHtml("Belum ada kode QR.")}</span>`}</div>
           </div>
           <div class="community-qr-item">
             <div class="community-qr-label">${tHtml("微信交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("微信交流群二维码")}" class="community-qr-img" /></div>
+            <div class="community-qr-frame">${wechatQrSrc ? `<img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("微信交流群二维码")}" class="community-qr-img" />` : `<span>${tHtml("Belum ada kode QR.")}</span>`}</div>
           </div>
         </div>
       `;
@@ -4394,10 +4485,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card community-modal-card">
-          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
-          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
+          <div class="modal-title">${escapeHtml(t(info?.title || "Muse Talk"))}</div>
+          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "Laporan masalah - Permintaan fitur - Diskusi pemakaian multi-akun"))}</div>
           <div class="community-qr-stage">${qrBody}</div>
-          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。"))}</div>
+          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "TODO-D3: isi tautan komunitas Muse Talk milik Adna bila sudah ada; tautan grup Telegram upstream sudah dihapus dan TIDAK boleh dipakai lagi."))}</div>
           <div class="community-wechat-row">
             <span>${tHtml("QQ 群号：")}<code>${escapeHtml(groupNumber)}</code></span>
             <button id="community-copy-wechat-btn" class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber)}" type="button">${tHtml("复制群号")}</button>
@@ -4410,7 +4501,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/ldjx7/multi-agent-account-manager/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
+            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/agestif/muse-talk/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
             <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
           </div>
         </div>
@@ -4580,7 +4671,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             `
                   : modal.cloudProvider === "cloudflare"
                     ? `
-              <div class="modal-hint">${tHtml("支持复用本项目的 relay-worker 部署到自己的 Cloudflare 账号；首次上传自动绑定当前访问口令。")}</div>
+              <div class="modal-hint">${tHtml("Deploy relay-worker ke akun Cloudflare sendiri dulu (TODO-RELAY-ADNA); relay tidak aktif sebelum URL milik sendiri diisi.")}</div>
               <input id="sync-webdav-url" class="modal-input" maxlength="512" placeholder="${tHtml("自建 Cloudflare Worker 地址（如 https://my-sync.workers.dev）")}" value="${escapeHtml(modal.webdavUrlDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
               <div class="sync-inline-row">
                 <input id="sync-cloud-slot" class="modal-input" maxlength="64" placeholder="${tHtml("槽位名（默认 default，仅限字母数字/-/_）")}" value="${escapeHtml(modal.cloudSlotIdDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
@@ -4606,10 +4697,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="sync-section">
             <div class="sync-section-title">${tHtml("端到端加密上传与增量拉取")}</div>
-            <div class="sync-privacy-note">${tHtml("所有账号、时区、群聊与 Cookie（代理配置按上方开关决定）均在本地使用 AES-256-GCM 加密后上传，云端仅保存密文（加密口令仅保存在本机，不上传服务端）；按单账号登录更新时间合并，不误覆盖最新登录态。")}</div>
-            <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置/输入端到端加密口令（至少 4 位，两端需一致）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+            <div class="sync-privacy-note">${tHtml("所有账号、时区、群聊与 Cookie（代理配置按上方开关决定）均在本地使用 AES-256-GCM 加密后上传，云端仅保存密文（加密口令仅保存在本机，不上传服务端）；按单账号登录更新时间合并，不误覆盖最新登录态。PERINGATAN: siapa pun yang memegang file backup ini DAN passphrase bisa login sebagai kamu di semua akun. Jangan kirim file ini lewat chat dan jangan simpan passphrase di tempat yang sama dengan file-nya。")}</div>
+            <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置/输入端到端加密口令（至少 12 位，两端需一致；disarankan 16+ karakter campuran）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+            <div id="sync-webdav-pass-strength">${syncPassphraseStrengthHtml(modal.webdavSyncPassDraft)}</div>
             <div class="sync-ops-row">
-              <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? t("加密上传中...") : t("加密上传到云端")}</button>
+              <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny || !syncPassphraseOk(modal.webdavSyncPassDraft) ? "disabled" : ""}>${modal.webdavPushBusy ? t("加密上传中...") : t("加密上传到云端")}</button>
               <button id="sync-webdav-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPullBusy ? t("拉取解密中...") : t("从云端拉取并合并")}</button>
             </div>
           </div>
@@ -4651,6 +4743,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               </select>
               <button id="sync-webdav-auto-save-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavAutoSaving ? t("保存中...") : t("保存自动同步设置")}</button>
             </div>
+            ${state.settings.webdav?.autoSyncEnabled && !state.sessionSyncPassphraseSet
+              ? `<div class="modal-hint error-hint">${tHtml("Auto-sync aktif tetapi passphrase belum dimasukkan di sesi ini. Masukkan passphrase di atas lalu simpan pengaturan auto-sync, supaya auto-sync bisa jalan.")}</div>`
+              : ""}
             ${
               state.settings.webdav?.lastSyncStatus
                 ? `<div class="modal-hint">${tHtml("最近同步：{0}{1}", escapeHtml(tBackend(state.settings.webdav.lastSyncStatus)), state.settings.webdav.lastSyncAtMs ? ` (${escapeHtml(formatLocalDateTime(state.settings.webdav.lastSyncAtMs))})` : "")}</div>`
@@ -4691,9 +4786,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="sync-section-title">${tHtml("导出加密备份（.maam）")}</div>
             <div class="modal-hint">${tHtml("AES-256-GCM 端到端加密包含所有账号、时区、群聊与 Cookie 登录态（代理配置按上方开关决定）。")}</div>
             <div class="sync-inline-row">
-              <input id="sync-file-export-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置加密口令（至少 4 位）")}" value="${escapeHtml(modal.fileExportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
-              <button id="sync-file-export-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.fileExportBusy ? t("导出中...") : t("导出备份")}</button>
+              <input id="sync-file-export-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置加密口令（至少 12 位；disarankan 16+ karakter campuran）")}" value="${escapeHtml(modal.fileExportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
+              <button id="sync-file-export-btn" class="btn primary" type="button" ${busyAny || !syncPassphraseOk(modal.fileExportPassDraft) ? "disabled" : ""}>${modal.fileExportBusy ? t("导出中...") : t("导出备份")}</button>
             </div>
+            <div id="sync-file-export-pass-strength">${syncPassphraseStrengthHtml(modal.fileExportPassDraft)}</div>
             ${
               exportRes
                 ? `
@@ -4816,6 +4912,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
           </label>
           <div class="modal-hint">${isMobile ? t("开启后，单聊/群聊协议模式的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。") : t("开启后，单聊/群聊协议模式与保活网页的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。")}</div>
+          <label class="setting-row" for="modal-auto-route-checkbox">
+            <span class="setting-label">${tHtml("群聊额度耗尽时自动换账号（路由自动）")}</span>
+            <input id="modal-auto-route-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoRouteOnQuotaDepleted ? "checked" : ""} ${saving ? "disabled" : ""} />
+          </label>
+          <div class="modal-hint">${tHtml("默认关闭。关闭时，群消息若没有点名成员/频道会被拒绝，请手动选择；开启后仅在额度未耗尽的账号之间自动轮换，绝不自动动用付费余额（topup）。")}</div>
           ${!isMobile ? `
           <label class="setting-row" for="modal-isolate-proxy-checkbox">
             <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
@@ -4827,6 +4928,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <span class="setting-label">${tHtml("启用协议直连加速（Hark / Muse / Cue / 小豆，失败自动回退 WebView）")}</span>
             <input id="modal-protocol-transport-checkbox" class="setting-checkbox" type="checkbox" ${modal.enableProtocolTransport ? "checked" : ""} ${saving ? "disabled" : ""} />
           </label>
+          ${!modal.enableProtocolTransport ? `<div class="modal-hint">${tHtml("Transport protokol MATI. Semua chat lewat WebView di dalam app. Room multi-peran tetap jalan lewat WebView (lebih lambat, tetapi tanpa jalur gateway).")}</div>` : ""}
           <div class="setting-field">
             <div class="setting-field-head">
               <span class="modal-desc">${tHtml("消息提醒与提示音（协议直聊 / 群聊回复）")}</span>
@@ -5030,6 +5132,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http://127.0.0.1:7890 或 socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
+                  ${proxyHttpWarningHtml(modal.proxyDraft)}
                   ${
                     !isMobilePlatform(state.platform)
                       ? `
@@ -5077,6 +5180,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
               <span>${tHtml("原生轻量单聊模式（直接用协议卡片对话并释放右侧 WebView 内存；遇到授权确认或复杂网页操作时可随时切回网页端）")}</span>
             </label>
+          ` : ""}
+          ${!creating ? `
+            <label class="modal-check-row">
+              <input id="modal-allow-topup-toggle" class="setting-checkbox" type="checkbox" ${modal.allowPaidTopupFallback ? "checked" : ""} ${saving ? "disabled" : ""} />
+              <span>${tHtml("Izinkan akun ini memakai saldo berbayar (topup) bila kuota plan habis")}</span>
+            </label>
+            <div class="modal-hint">${tHtml("Hanya berlaku bila akun ini dipilih manual (mis. @anggota di grup). Routing otomatis tidak pernah memakai topup; default mati.")}</div>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
           <div class="cookie-import-section">
@@ -7011,7 +7121,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${ICON_COMMUNITY}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1134249277 · 微信群 · Telegram 群")}</span>
+              <span class="me-cell-sub">${tHtml("AI 交流群")}</span>
             </span>
             <span class="me-cell-arrow">›</span>
           </button>
@@ -9370,7 +9480,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cloudAuthTokenDraft: state.settings.webdav?.authToken ?? "",
       cloudGistIdDraft: state.settings.webdav?.gistId ?? "",
       cloudSlotIdDraft: state.settings.webdav?.slotId || "default",
-      webdavSyncPassDraft: state.settings.webdav?.syncPassphrase ?? "",
+      webdavSyncPassDraft: "",
       webdavAutoEnabled: Boolean(state.settings.webdav?.autoSyncEnabled),
       webdavAutoPullStartup: state.settings.webdav?.autoPullOnStartup ?? true,
       cloudAutoPushOnAuth: state.settings.webdav?.autoPushOnAuth ?? true,
@@ -10863,6 +10973,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       minimizeToTray: state.settings.minimizeToTray,
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
+      autoRouteOnQuotaDepleted: Boolean(state.settings.autoRouteOnQuotaDepleted),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
       enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
@@ -11055,7 +11166,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cur.cloudAuthTokenDraft = w.authToken ?? "";
     cur.cloudGistIdDraft = w.gistId ?? "";
     cur.cloudSlotIdDraft = w.slotId || "default";
-    cur.webdavSyncPassDraft = w.syncPassphrase ?? "";
+    // FASE 0 (16): passphrase TIDAK PERNAH diisi dari snapshot store.
+    // Draft selalu mulai kosong; pengguna mengetik ulang tiap sesi.
     cur.webdavAutoEnabled = Boolean(w.autoSyncEnabled);
     cur.webdavAutoPullStartup = w.autoPullOnStartup ?? true;
     cur.cloudAutoPushOnAuth = w.autoPushOnAuth ?? true;
@@ -11173,6 +11285,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "sync") return;
     modal.webdavSyncPassDraft = (ev.currentTarget as HTMLInputElement).value;
     modal.error = undefined;
+    refreshSyncPassphraseStrength("sync-webdav-pass-strength", "sync-webdav-push-btn", modal.webdavSyncPassDraft);
   });
 
   document.querySelector("#sync-webdav-test-btn")?.addEventListener("click", async () => {
@@ -11483,6 +11596,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "sync") return;
     modal.fileExportPassDraft = (ev.currentTarget as HTMLInputElement).value;
     modal.error = undefined;
+    refreshSyncPassphraseStrength("sync-file-export-pass-strength", "sync-file-export-btn", modal.fileExportPassDraft);
   });
 
   document.querySelector<HTMLInputElement>("#sync-file-import-pass")?.addEventListener("input", (ev) => {
@@ -13287,6 +13401,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
           lightweightChat: Boolean(acc.lightweightChat),
+          allowPaidTopupFallback: Boolean(acc.allowPaidTopupFallback),
         });
       }
     });
@@ -13552,6 +13667,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#modal-auto-route-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.autoRouteOnQuotaDepleted = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+
   document.querySelector<HTMLInputElement>("#modal-isolate-proxy-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.isolateSameProxyKeepAlive = (ev.currentTarget as HTMLInputElement).checked;
@@ -13565,6 +13686,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#modal-reply-notification-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.replyNotificationEnabled = (ev.currentTarget as HTMLInputElement).checked;
+      // Fix h Hunk 2: minta izin runtime POST_NOTIFICATIONS saat toggle
+      // dinyalakan (Android 13+). Bila ditolak, beri tahu pengguna; toggle
+      // tetap nyala (pengguna yang meminta), balasan tidak muncul sampai
+      // izin dinyalakan di Pengaturan HP.
+      if (modal.replyNotificationEnabled) {
+        void invoke<string>("request_notification_permission")
+          .then((state) => {
+            if (state === "denied" && modal.kind === "settings") {
+              modal.error = "Notifikasi mati: izin notifikasi ditolak. Nyalakan di Pengaturan HP bila mau balasan muncul.";
+              render();
+            }
+          })
+          .catch(() => {});
+      }
     }
   });
   document.querySelector<HTMLInputElement>("#modal-reply-sound-checkbox")?.addEventListener("change", (ev) => {
@@ -14255,6 +14390,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
   document
+    .querySelector<HTMLInputElement>("#modal-allow-topup-toggle")
+    ?.addEventListener("change", (ev) => {
+      if (modal.kind !== "rename") return;
+      modal.allowPaidTopupFallback = (ev.target as HTMLInputElement).checked;
+    });
+
+  document
     .querySelectorAll<HTMLInputElement>(
       "#ext-agent-name-input, #ext-agent-url-input, #ext-agent-key-input, #ext-agent-model-input, #ext-agent-cmd-input, #ext-agent-args-input, #ext-agent-workdir-input"
     )
@@ -14321,6 +14463,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (modal.kind === "add" || modal.kind === "rename") {
           if (input.id === "modal-proxy-input") {
             modal.proxyDraft = input.value;
+            syncProxyHttpWarning(input.value);
             modal.proxyTestResult = null;
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
@@ -14447,6 +14590,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             enabled: Boolean(currentModal.lightweightChat),
           });
         }
+        if (
+          saved &&
+          currentModal.kind === "rename" &&
+          Boolean(currentModal.allowPaidTopupFallback) !== Boolean(currentModal.account.allowPaidTopupFallback)
+        ) {
+          saved = await callCommand("set_account_allow_paid_topup_fallback", {
+            providerId: currentModal.account.providerId,
+            uuid: currentModal.account.uuid,
+            enabled: Boolean(currentModal.allowPaidTopupFallback),
+          });
+        }
       } finally {
         currentModal.saving = false;
         if (modal === currentModal && !saved) {
@@ -14467,6 +14621,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           minimizeToTray: currentModal.minimizeToTray,
           globalShortcut: currentModal.globalShortcut.trim(),
           autoApprove: currentModal.autoApprove,
+          autoRouteOnQuotaDepleted: currentModal.autoRouteOnQuotaDepleted,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
           enableProtocolTransport: currentModal.enableProtocolTransport,
@@ -15120,6 +15275,21 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // FASE 0 (32): banner fallback protokol -> WebView. Event ini hanya
+  // dikirim backend di Android, tepat saat peralihan diam-diam terjadi
+  // (bukan di desktop/iOS, di sana alasan sudah tampil sebagai status
+  // Error). Tampilkan lewat toast notice yang sudah ada (bisa ditutup,
+  // hilang sendiri); alasan hanya berisi pesan error operasi, tanpa
+  // token/cookie (lihat fix-audit-i-error-leak.md).
+  await listen<{ provider?: string; uuid?: string; reason?: string; at_ms?: number }>("maam-protocol-fallback", (event) => {
+    const p = event.payload || {};
+    const label = `Jalur protokol ${p.provider || ""} gagal (${p.reason || "tanpa alasan"}), pindah ke WebView. Balasan tetap jalan, tetapi lewat browser di dalam app.`;
+    if (!snapshot) return;
+    snapshot = { ...snapshot, notice: label };
+    rerenderPreservingScroll();
+    scheduleDesktopNoticeDismiss(label);
+  });
+
   await listen<UpdateProgressEvent>("update-progress", (event) => {
     const evt = event.payload;
     updateState.progress = evt;
@@ -15326,6 +15496,17 @@ async function bootstrap(): Promise<void> {
     });
   }
   render();
+
+  // Kunci aplikasi (Fase 0.7): overlay + hook latar/depan + event.
+  // initAppLock butuh snapshot pertama; snapshot disalin ke const supaya
+  // pemeriksa tipe strict (tsconfig: strict + noUnusedLocals) tidak
+  // meragukan null di dalam closure.
+  const lockSnapshot = snapshot;
+  if (lockSnapshot) {
+    await initAppLock(lockSnapshot, () =>
+      lockSnapshot.accounts.map((a) => ({ providerId: a.providerId, uuid: a.uuid })),
+    );
+  }
   syncDesktopLeftPaneWidthToBackend(true);
   scheduleDesktopLayoutSyncAfterZoom();
   let lastDesktopDrawerEligible = canShowDesktopDrawer();

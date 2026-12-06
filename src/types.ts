@@ -38,7 +38,6 @@ export interface WebDavConfig {
   autoPullOnResume?: boolean;
   autoPushIntervalMins?: number;
   autoIncludeProxy?: boolean;
-  syncPassphrase?: string;
   lastSyncAtMs?: number;
   lastRemoteExportedAtMs?: number;
   lastSyncStatus?: string;
@@ -84,10 +83,17 @@ export interface RelayProxyConfig {
   bypassTun?: boolean;
 }
 
+export interface AppLockSettings {
+  enabled: boolean;
+  biometricEnabled: boolean;
+  autoLockDelaySecs: number;
+}
+
 export interface AppSettings {
   minimizeToTray: boolean;
   globalShortcut: string;
   autoApprove: boolean;
+  autoRouteOnQuotaDepleted?: boolean;
   isolateSameProxyKeepAlive: boolean;
   silentSyncIntervalMins: number;
   enableProtocolTransport?: boolean;
@@ -99,8 +105,34 @@ export interface AppSettings {
   replySoundCustomName?: string | null;
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
+  appLock?: AppLockSettings;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;
+}
+
+export interface AppLockStatus {
+  configured: boolean;
+  locked: boolean;
+  biometricAvailable: boolean;
+  biometricEnrolled: boolean;
+  biometricUnavailableReason: string;
+  failedAttempts: number;
+  lockoutUntilMs: number;
+  autoLockDelayMs: number;
+}
+
+export interface AppLockUnlockResult {
+  unlocked: boolean;
+  biometricInvalidated: boolean;
+  failedAttempts: number;
+  lockoutUntilMs: number;
+  message: string;
+}
+
+export interface AppLockBiometricStatus {
+  available: boolean;
+  enrolled: boolean;
+  reason: string;
 }
 
 export interface AiReplyNotificationPayload {
@@ -190,6 +222,7 @@ export interface AccountRecord {
   cookieExpiresAtMs: number | null;
   cookieSessionOnly: boolean;
   lightweightChat?: boolean;
+  allowPaidTopupFallback?: boolean;
   cueAgents?: CueAgentProfile[];
   activeCueAgentUid?: string | null;
 }
@@ -378,6 +411,7 @@ export interface ManagerSnapshot {
   protocolCaptureEnabled?: boolean;
   customProviders?: CustomProviderRecord[];
   promptTemplates?: PromptTemplate[];
+  sessionSyncPassphraseSet?: boolean;
 }
 
 export interface UpdateCheckResult {

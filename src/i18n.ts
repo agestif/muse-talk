@@ -123,6 +123,11 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "云端连接测试通过": "Cloud connection verified",
   "WebDAV 连接测试通过": "WebDAV connection verified",
   "已手动加密上传至云端": "Encrypted & uploaded to cloud",
+  // FASE 0 (10): pesan error validasi passphrase (minimum 12 karakter).
+  "同步口令至少需要 12 个字符（makin panjang makin aman, disarankan 16+ karakter campuran huruf, angka, dan simbol）": "Passphrase needs at least 12 characters (longer is safer; 16+ mixed letters, digits, and symbols recommended)",
+  "同步口令太 umum dan mudah ditebak, pakai passphrase lain": "Passphrase is too common and easy to guess, use another passphrase",
+  "同步口令 harus memakai minimal 2 jenis karakter (huruf besar, huruf kecil, angka, atau simbol)": "Passphrase must use at least 2 character kinds (uppercase, lowercase, digits, or symbols)",
+  "File backup ini memakai passphrase lama yang pendek (di bawah 12 karakter). Buat backup baru dari perangkat asal dengan passphrase 12+ karakter, lalu impor lagi。": "This backup file uses an old short passphrase (under 12 characters). Create a new backup from the original device with a 12+ character passphrase, then import again.",
   "已从云端拉取并合并": "Pulled and merged from cloud",
   "自动静默同步完成": "Auto sync completed",
   "登录态变更已自动同步至云端": "Session update synced to cloud",
@@ -354,6 +359,11 @@ const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "云端连接测试通过": "Koneksi cloud terverifikasi",
   "WebDAV 连接测试通过": "Koneksi WebDAV terverifikasi",
   "已手动加密上传至云端": "Terenkripsi & diunggah ke cloud",
+  // FASE 0 (10): pesan error validasi passphrase (minimum 12 karakter).
+  "同步口令至少需要 12 个字符（makin panjang makin aman, disarankan 16+ karakter campuran huruf, angka, dan simbol）": "Frasa sandi minimal 12 karakter (makin panjang makin aman; disarankan 16+ karakter campuran huruf, angka, dan simbol)",
+  "同步口令太 umum dan mudah ditebak, pakai passphrase lain": "Frasa sandi terlalu umum dan mudah ditebak, pakai frasa sandi lain",
+  "同步口令 harus memakai minimal 2 jenis karakter (huruf besar, huruf kecil, angka, atau simbol)": "Frasa sandi harus memakai minimal 2 jenis karakter (huruf besar, huruf kecil, angka, atau simbol)",
+  "File backup ini memakai passphrase lama yang pendek (di bawah 12 karakter). Buat backup baru dari perangkat asal dengan passphrase 12+ karakter, lalu impor lagi。": "File backup ini memakai passphrase lama yang pendek (di bawah 12 karakter). Buat backup baru dari perangkat asal dengan passphrase 12+ karakter, lalu impor lagi.",
   "已从云端拉取并合并": "Diambil dan digabung dari cloud",
   "自动静默同步完成": "Sinkron otomatis selesai",
   "登录态变更已自动同步至云端": "Perubahan sesi tersinkron ke cloud",
