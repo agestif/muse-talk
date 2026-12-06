@@ -6,12 +6,14 @@ use tauri::AppHandle;
 use tauri::Emitter;
 use url::Url;
 
+// TODO-NAMA-REPO-ADNA (D3 belum dijawab): ganti agestif/muse-talk dengan
+// nama repo final bila Adna memilih nama lain. Jangan kembalikan ke upstream lama.
 const LATEST_MANIFEST_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases/latest/download/latest.json";
+  "https://github.com/agestif/muse-talk/releases/latest/download/latest.json";
 const GITHUB_LATEST_API_URL: &str =
-  "https://api.github.com/repos/ldjx7/multi-agent-account-manager/releases/latest";
+  "https://api.github.com/repos/agestif/muse-talk/releases/latest";
 const RELEASES_PAGE_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases";
+  "https://github.com/agestif/muse-talk/releases";
 
 static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -216,11 +218,11 @@ fn default_filename_for_platform(version: &str, url: &str) -> String {
   }
   let ver = clean_version(version);
   match crate::platform::current_platform_name() {
-    "macos" => format!("account-manager-{ver}-macos.app.tar.gz"),
-    "windows" => format!("account-manager-{ver}-windows-setup.exe"),
-    "android" => format!("account-manager-{ver}-android.apk"),
-    "ios" => "account-manager-ios-unsigned.ipa".to_string(),
-    _ => format!("account-manager-{ver}.bin"),
+    "macos" => format!("muse-talk-{ver}-macos.app.tar.gz"),
+    "windows" => format!("muse-talk-{ver}-windows-setup.exe"),
+    "android" => format!("muse-talk-{ver}-android.apk"),
+    "ios" => "muse-talk-ios-unsigned.ipa".to_string(),
+    _ => format!("muse-talk-{ver}.bin"),
   }
 }
 
@@ -328,7 +330,7 @@ async fn fetch_text_with_status(
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
   let current_version = app.package_info().version.to_string();
   let platform_key = crate::platform::current_platform_name();
-  let user_agent = format!("multi-agent-account-manager/{current_version}");
+  let user_agent = format!("muse-talk/{current_version}");
 
   if let Ok((200..=299, body)) =
     fetch_text_with_status(app, LATEST_MANIFEST_URL, &user_agent, Some("application/json")).await
@@ -390,6 +392,13 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
   let latest_version = clean_version(&release.tag_name).to_string();
   let has_update = is_newer_version(&current_version, &latest_version);
   let asset = select_github_asset(&release.assets, platform_key);
+  // SHA-256 WAJIB di jalur GitHub API juga. Aset tanpa digest ditolak di sini,
+  // bukan diisi sha256: None lalu diunduh tanpa verifikasi.
+  if let Some(a) = asset {
+    if extract_sha256_digest(a.digest.as_deref()).is_none() {
+      return Err("rilis GitHub tidak membawa digest SHA-256 untuk aset platform ini.".to_string());
+    }
+  }
 
   Ok(UpdateCheckResult {
     current_version: current_version.clone(),
@@ -452,7 +461,13 @@ async fn download_to_updates_cache(
   std::fs::create_dir_all(&updates_dir).map_err(|e| format!("创建更新目录失败: {e}"))?;
 
   let dest_path = updates_dir.join(filename);
+  // SHA-256 WAJIB. Bila manifest/rilis tidak membawa hash, update DITOLAK,
+  // bukan diunduh tanpa verifikasi. Ini menutup celah updater.rs:377
+  // (GitHub API fallback sha256: None).
   let expected_hex = extract_sha256_digest(expected_sha256);
+  if expected_hex.is_none() {
+    return Err("update ditolak: rilis tidak membawa SHA-256. Perbarui latest.json di repo Adna.".to_string());
+  }
 
   if let Some(ref want) = expected_hex {
     if dest_path.is_file() {
@@ -831,7 +846,7 @@ pub async fn download_and_install_update(
   let validated_url = validate_download_url(&req.download_url)?;
   let _guard = UpdateLockGuard::try_acquire()?;
   let current_version = app.package_info().version.to_string();
-  let user_agent = format!("multi-agent-account-manager/{current_version}");
+  let user_agent = format!("muse-talk/{current_version}");
   let fallback_name = default_filename_for_platform(&req.version, validated_url.as_str());
   let filename = sanitize_filename(req.filename.as_deref(), &fallback_name);
 
@@ -933,11 +948,16 @@ pub async fn open_external_url(app: &AppHandle, raw_url: &str) -> Result<(), Str
   }
 }
 
+// TODO-KOMUNITAS-ADNA: ganti dengan tautan komunitas Adna bila sudah ada.
+// Sampai saat itu, get_community_qr mengembalikan pesan "belum disiapkan".
 const COMMUNITY_QR_JSON_URL: &str =
-  "https://raw.githubusercontent.com/ldjx7/multi-agent-account-manager/main/community.json";
+  "https://raw.githubusercontent.com/agestif/muse-talk/main/community.json";
 const COMMUNITY_DISCUSSIONS_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/discussions";
-const COMMUNITY_TELEGRAM_URL: &str = "https://t.me/+MvesIGdQFGxiODk9";
+  "https://github.com/agestif/muse-talk/discussions";
+// TODO-D3: grup Telegram komunitas Muse Talk belum ada. String kosong
+// disengaja supaya tidak ada tautan ke grup upstream; isi bila Adna
+// membuat grup komunitas sendiri.
+const COMMUNITY_TELEGRAM_URL: &str = "";
 const MAX_QR_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 static COMMUNITY_QR_CACHE: tokio::sync::OnceCell<
   tokio::sync::Mutex<Option<(std::time::Instant, CommunityQrInfo)>>,
@@ -974,13 +994,16 @@ struct RemoteCommunityConfig {
 
 fn fallback_community_qr() -> CommunityQrInfo {
   CommunityQrInfo {
-    title: "加入「叠号」AI交流群".to_string(),
-    subtitle: "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法".to_string(),
+    // FASE 0 (06): placeholder Adna. Fallback ini dipakai bila fetch remote
+    // gagal (mis. offline); nilainya HARUS sama dengan community.json,
+    // bukan data komunitas upstream lama (nomor QQ lama sudah dihapus).
+    title: "Komunitas Muse Talk".to_string(),
+    subtitle: "TODO-KOMUNITAS-ADNA: isi tautan komunitas Adna bila sudah ada. Sampai saat itu, panel komunitas menampilkan pesan bahwa tautan belum disiapkan.".to_string(),
     qr_data_url: None,
     wechat_qr_data_url: None,
-    wechat_id: "1134249277".to_string(),
+    wechat_id: "".to_string(),
     telegram_url: COMMUNITY_TELEGRAM_URL.to_string(),
-    group_tip: "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。".to_string(),
+    group_tip: "Belum ada grup komunitas resmi. Tautan akan diisi Adna bila sudah disiapkan.".to_string(),
     github_url: COMMUNITY_DISCUSSIONS_URL.to_string(),
     updated_at: None,
     source: "fallback".to_string(),
@@ -1054,7 +1077,7 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
     return Err("仅支持 HTTPS 远程配置".to_string());
   }
 
-  let client = build_http_client(&format!("multi-agent-account-manager/{}", env!("CARGO_PKG_VERSION")), 5)?;
+  let client = build_http_client(&format!("muse-talk/{}", env!("CARGO_PKG_VERSION")), 5)?;
   let resp = client
     .get(parsed)
     .send()
