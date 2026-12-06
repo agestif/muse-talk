@@ -186,6 +186,27 @@ pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesRes
     .map_err(|e| e.to_string())
 }
 
+/// Path of the bundled sing-box core on Android. The Kotlin side extracts
+/// the asset matching the device ABI to the app's private files dir on
+/// first use (and smoke-tests it with `sing-box version`). Android only.
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingBoxBinaryResponse {
+  pub path: String,
+}
+
+#[cfg(target_os = "android")]
+pub async fn ensure_sing_box_binary(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let resp: SingBoxBinaryResponse = bridge
+    .0
+    .run_mobile_plugin_async("ensureSingBoxBinary", serde_json::json!({}))
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(std::path::PathBuf::from(resp.path))
+}
+
 #[cfg(mobile)]
 pub async fn open_account_session(
   app: &AppHandle,

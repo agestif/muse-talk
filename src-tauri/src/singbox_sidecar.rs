@@ -1359,7 +1359,7 @@ pub fn parse_windows_bypass_interface(json_output: &str) -> Option<String> {
   None
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, test, target_os = "android"))]
 fn build_bypass_dns_block() -> Value {
   json!({
     "servers": [
@@ -1508,7 +1508,7 @@ pub fn resolve_relay_outbound(
   })
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, test, target_os = "android"))]
 #[allow(dead_code)]
 pub fn build_singbox_config(
   entries: &[(u16, &SubscriptionNode, bool)],
@@ -1517,7 +1517,7 @@ pub fn build_singbox_config(
   build_singbox_config_full(entries, None, None, &[], bypass_iface)
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, test, target_os = "android"))]
 pub fn build_singbox_config_full(
   entries: &[(u16, &SubscriptionNode, bool)],
   relay: Option<&RelayOutboundSpec>,
@@ -1635,7 +1635,7 @@ pub fn build_singbox_config_full(
   root
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, test, target_os = "android"))]
 pub fn build_singbox_test_config(
   nodes: &[&SubscriptionNode],
   clash_api_port: u16,
@@ -1711,7 +1711,14 @@ pub struct PoolLocalNode {
   pub url: Url,
 }
 
-#[cfg(desktop)]
+// The in-app sing-box runtime. It runs on desktop and on Android with the
+// exact same semantics: the sing-box core is spawned as a child process
+// (`sing-box run -c <config>`) serving localhost `mixed` inbounds, one per
+// pool node, which the app's own sessions use as their proxy. No TUN, no
+// VpnService, no system traffic. On Android the binary comes from the
+// account-session plugin (extracted from the APK assets); see
+// `ensure_mobile_singbox_binary`.
+#[cfg(any(desktop, target_os = "android"))]
 mod desktop_runtime {
   use super::*;
   use std::collections::HashMap;
@@ -1732,7 +1739,52 @@ mod desktop_runtime {
     OnceLock::new();
   static RELAY_LOCAL_URL: OnceLock<std::sync::RwLock<Option<Url>>> = OnceLock::new();
 
+  /// Cached path of the extracted sing-box core on Android (see
+  /// `ensure_mobile_singbox_binary`). The plugin call is async, so the
+  /// path is resolved once by the async entry points and cached for the
+  /// sync `resolve_singbox_binary`.
+  #[cfg(target_os = "android")]
+  static MOBILE_SINGBOX_BIN: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+  #[cfg(target_os = "android")]
+  fn mobile_singbox_binary_path() -> Option<PathBuf> {
+    MOBILE_SINGBOX_BIN
+      .get()?
+      .lock()
+      .ok()?
+      .clone()
+      .filter(|p| p.is_file())
+  }
+
+  #[cfg(target_os = "android")]
+  pub async fn ensure_mobile_singbox_binary(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(path) = mobile_singbox_binary_path() {
+      return Ok(path);
+    }
+    let path = crate::platform::mobile::ensure_sing_box_binary(app).await?;
+    if !path.is_file() {
+      return Err("内置 sing-box 核心安装后未找到可执行文件".to_string());
+    }
+    let slot = MOBILE_SINGBOX_BIN.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+      *guard = Some(path.clone());
+    }
+    Ok(path)
+  }
+
   pub fn resolve_singbox_binary() -> Result<PathBuf, String> {
+    // Android: the core is extracted from the APK assets by the Kotlin
+    // plugin and cached by `ensure_mobile_singbox_binary` (called by the
+    // async entry points before resolving). There is no exe-neighborhood
+    // or PATH lookup on mobile.
+    #[cfg(target_os = "android")]
+    {
+      if let Some(path) = mobile_singbox_binary_path() {
+        return Ok(path);
+      }
+      return Err("内置 sing-box 核心未安装，请重试同步代理池".to_string());
+    }
+
     #[cfg(windows)]
     let exe_name = "sing-box.exe";
     #[cfg(not(windows))]
@@ -2079,6 +2131,8 @@ mod desktop_runtime {
     let total_ports = flat_items.len()
       + if relay_spec.is_some() { 1 } else { 0 }
       + chained_specs.len();
+    #[cfg(target_os = "android")]
+    ensure_mobile_singbox_binary(app).await?;
     let bin = resolve_singbox_binary()?;
     let ports = allocate_free_ports(total_ports)?;
 
@@ -2173,6 +2227,8 @@ mod desktop_runtime {
     entry_url: &str,
   ) -> Result<crate::platform::ProxyTestResult, String> {
     let _ = build_manual_proxy_outbound(landing_url, "out_chain_0", Some("out_relay"), None)?;
+    #[cfg(target_os = "android")]
+    ensure_mobile_singbox_binary(app).await?;
     let bin = resolve_singbox_binary()?;
     let port = *allocate_free_ports(1)?
       .first()
@@ -2254,6 +2310,8 @@ mod desktop_runtime {
       return Ok(Vec::new());
     }
 
+    #[cfg(target_os = "android")]
+    ensure_mobile_singbox_binary(app).await?;
     let bin = resolve_singbox_binary()?;
     let clash_api_port = *allocate_free_ports(1)?
       .first()
@@ -2347,35 +2405,35 @@ mod desktop_runtime {
   }
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 #[allow(unused_imports)]
 pub use desktop_runtime::{
   get_chained_account_proxy, get_pool_local_nodes, get_pool_local_proxies, get_relay_local_proxy,
   probe_chained_proxy_temp, shutdown_all, sync_pools, sync_runtime, test_subscription_nodes_temp,
 };
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_pool_local_nodes(_pool_id: &str) -> Vec<PoolLocalNode> {
   Vec::new()
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_pool_local_proxies(_pool_id: &str) -> Vec<Url> {
   Vec::new()
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_chained_account_proxy(_account_uuid: &str) -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 #[allow(dead_code)]
 pub fn get_relay_local_proxy() -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub async fn probe_chained_proxy_temp(
   _app: &tauri::AppHandle,
   _relay_spec: &RelayOutboundSpec,
@@ -2385,7 +2443,7 @@ pub async fn probe_chained_proxy_temp(
   Err("当前平台不支持内置 sing-box 二级链式代理测试".to_string())
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn shutdown_all() {}
 
 #[cfg(all(test, desktop))]
@@ -2738,5 +2796,27 @@ default            192.168.1.1        UGScIg                en0
       let _ = std::fs::remove_file(&tmp);
       assert!(status.success(), "sing-box check failed for 2-hop chain config");
     }
+  }
+
+  #[test]
+  fn build_singbox_config_wireguard_runtime_is_valid() {
+    // The exact config shape the Android runtime feeds to
+    // `sing-box run -c`: one localhost `mixed` inbound routing to one
+    // WireGuard outbound. Validated with `sing-box check` when the
+    // binary resolves (Linux dev/CI); the Android core is the same
+    // sing-box 1.11.4 build, so a passing check here covers the config.
+    let conf = "[Interface]\nPrivateKey = aGVsbG8td29ybGQtdGVzdC1wcml2YXRlLWtleS0xMjM0NTY=\nAddress = 10.8.0.2/32\nMTU = 1280\n\n[Peer]\nPublicKey = dGVzdC1wdWJsaWMta2V5LWZvci13aXJlZ3VhcmQtMTIzNDU=\nEndpoint = wg.example.com:51820\nAllowedIPs = 0.0.0.0/0\n";
+    let nodes = parse_subscription_content(conf).expect("wireguard conf should parse");
+    assert_eq!(nodes.len(), 1);
+    let cfg = build_singbox_config(&[(18001, &nodes[0], false)], None);
+    assert_eq!(cfg["inbounds"][0]["type"], json!("mixed"));
+    assert_eq!(cfg["inbounds"][0]["listen"], json!("127.0.0.1"));
+    assert_eq!(cfg["inbounds"][0]["listen_port"], json!(18001));
+    assert_eq!(cfg["outbounds"][0]["type"], json!("wireguard"));
+    assert_eq!(cfg["outbounds"][0]["server"], json!("wg.example.com"));
+    assert_eq!(cfg["outbounds"][0]["server_port"], json!(51820));
+    assert_eq!(cfg["route"]["rules"][0]["inbound"], json!(["in_0"]));
+    assert_eq!(cfg["route"]["rules"][0]["outbound"], json!("out_0"));
+    assert_singbox_check(&cfg, "wireguard runtime");
   }
 }

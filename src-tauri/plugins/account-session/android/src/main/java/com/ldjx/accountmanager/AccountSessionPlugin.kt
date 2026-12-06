@@ -635,6 +635,19 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun ensureSingBoxBinary(invoke: Invoke) {
+        try {
+            SingBoxRuntime.ensureBinary(activity)
+                .onSuccess { path ->
+                    invoke.resolve(JSObject().apply { put("path", path) })
+                }
+                .onFailure { t -> invoke.reject(t.message ?: "Failed to install sing-box core") }
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: "Failed to install sing-box core")
+        }
+    }
+
+    @Command
     fun openExternalUrl(invoke: Invoke) {
         val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
         activity.runOnUiThread {
