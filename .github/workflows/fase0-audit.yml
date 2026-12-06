@@ -120,9 +120,13 @@ jobs:
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: "cargo audit (gerbang, ADAPTASI: tanpa || true)"
+        # Parent 6 Des 23:23 WIB: run 3 gagal di langkah ini, cargo-audit
+        # v0.23.0 TIDAK menerima argumen --manifest-path (exit 2). Jalankan
+        # dari dalam src-tauri supaya audit membaca Cargo.lock di sana.
+        working-directory: src-tauri
         run: |
           cargo install cargo-audit --locked
-          cargo audit --manifest-path src-tauri/Cargo.toml
+          cargo audit
       - name: cargo deny check (gerbang, DITAMBAH saat adaptasi)
         run: |
           cargo install cargo-deny --locked
