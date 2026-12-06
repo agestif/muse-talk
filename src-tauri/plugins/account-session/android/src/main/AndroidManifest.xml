@@ -8,34 +8,43 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- TO-VERIFY-IN-CI: wajib ada di manifest gabungan (Android 13+).
+         Tanpa ini, notifikasi balasan tidak tampil walau app hidup. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <application android:networkSecurityConfig="@xml/maam_network_security_config">
+    <!-- TO-VERIFY-IN-CI: allowBackup=false (pilihan D7-a, paling aman).
+         Konsekuensi: ganti HP berarti login ulang semua akun manual (D2)
+         + restore dari backup .maam. Itu harga yang benar untuk keamanan. -->
+    <application android:networkSecurityConfig="@xml/maam_network_security_config"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/maam_data_extraction_rules"
+        android:fullBackupContent="@xml/maam_data_extraction_rules">
         <!-- Foreground service that keeps the process alive while a group
              turn is in flight (see GroupTurnKeepAliveService.kt). dataSync
              is the type for the turn's network + processing work; the
              matching FOREGROUND_SERVICE_DATA_SYNC permission is declared
              above (required on API 34+ with targetSdk 34+). -->
         <service
-            android:name="com.ldjx.accountmanager.GroupTurnKeepAliveService"
+            android:name="com.agestif.musetalk.GroupTurnKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity
-            android:name="com.ldjx.accountmanager.AccountWebActivity"
+            android:name="com.agestif.musetalk.AccountWebActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
         <activity
-            android:name="com.ldjx.accountmanager.QrScannerActivity"
+            android:name="com.agestif.musetalk.QrScannerActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="false"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
         <activity
-            android:name="com.ldjx.accountmanager.OAuthCallbackActivity"
+            android:name="com.agestif.musetalk.OAuthCallbackActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:noHistory="true"
