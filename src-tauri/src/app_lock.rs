@@ -623,10 +623,17 @@ pub async fn app_lock_set_enabled(
     require_manager_webview(&webview)?;
     if !enabled {
         // Mematikan kunci butuh bukti PIN (bila PIN sudah ada).
-        let g = state.inner.lock().unwrap();
-        if g.configured {
+        // Baca `configured` di dalam blok lalu lepas kunci SEBELUM await apa
+        // pun: guard std::sync::Mutex tidak Send, jadi tidak boleh hidup
+        // melewati await (cargo check run 31 gagal di sini: future
+        // app_lock_set_enabled bukan Send). Pola yang sama dipakai
+        // app_lock_setup_pin dan lupa-PIN di file ini.
+        let configured = {
+            let g = state.inner.lock().unwrap();
+            g.configured
+        };
+        if configured {
             let pin = pin.ok_or("PIN dibutuhkan untuk mematikan kunci.".to_string())?;
-            drop(g);
             #[cfg(target_os = "android")]
             {
                 let r = tauri_plugin_app_lock::verify_pin(&app, &pin).await?;
